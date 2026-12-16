@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="claude:viewport-fit-sides" content="cover">
+  <title>LegalEyez v2</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --fg: #1a1d26;
+      --accent: #3b5bdb;
+      --accent-hover: #2c4aae;
+      --danger: #c0392b;
+      --success: #1e7b4f;
+      --warning: #b45309;
+      --surface: #f6f7fb;
+      --surface-variant: #eaeff8;
+      --outline: #d7dbe5;
+      --muted: #5a5f6e;
+      --border: #e0e1e6;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #10131c;
+        --fg: #e8eaf0;
+        --accent: #748ffc;
+        --accent-hover: #5c7be5;
+        --danger: #ff6b5e;
+        --success: #4cc38a;
+        --warning: #f5a623;
+        --surface: #1a1e2b;
+        --surface-variant: #252b3d;
+        --outline: #343b50;
+        --muted: #9ba1b3;
+        --border: #2e3135;
+      }
+      :root[data-theme="dark"] {
+        --bg: #10131c;
+        --fg: #e8eaf0;
+        --accent: #748ffc;
+        --accent-hover: #5c7be5;
+        --danger: #ff6b5e;
+        --success: #4cc38a;
+        --warning: #f5a623;
+        --surface: #1a1e2b;
+        --surface-variant: #252b3d;
+        --outline: #343b50;
+        --muted: #9ba1b3;
+        --border: #2e3135;
+      }
+      .dark-controls .css-1c1n3y5 { color: var(--fg) !important }
+    }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans Devanagari", sans-serif;
+      line-height: 1.5;
+      margin: 0;
+      padding: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px));
+      min-height: 100%;
+    }
+    h1, h2, h3 { text-wrap: balance }
+    p { text-wrap: pretty }
+    a { color: var(--accent); text-decoration: underline; }
+    img { max-width: 100%; height: auto; display: block }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid var(--border); padding: 8px; text-align: left; }
+    code { background: var(--surface-variant); padding: 2px 4px; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .container { max-width: 480px; margin: 0 auto; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 16px; margin: 8px 0; }
+    .card h3 { margin-top: 0; margin-bottom: 12px; font-size: 1.1rem }
+    .grid { display: grid; gap: 12px; }
+    .grid.col2 { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) }
+    .button { display: inline-block; padding: 8px 16px; border-radius: 8px; background: var(--accent); color: white; text-decoration: none; font-weight: 600; margin: 4px; cursor: pointer; }
+    .button-secondary { background: var(--surface); color: var(--fg); border: 1px solid var(--border); }
+    .button-danger { background: var(--danger); color: white }
+    .button-success { background: var(--success); color: white }
+    .button-warning { background: var(--warning); color: white }
+    .emergency-bar { background: #fff; border-top: 1px solid var(--border); padding: 8px 0; position: sticky; bottom: 0; z-index: 10; }
+    .emergency-bar .container { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; }
+    .num-btn { padding: 8px 16px; border-radius: 20px; background: var(--surface-variant); color: var(--fg); font-weight: 600; font-size: 0.85rem; }
+    .num-btn.active { background: var(--accent); color: white }
+    .demo-menu { margin: 16px 0; }
+    .demo-menu button { width: 100%; padding: 8px; margin: 4px 0; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); cursor: pointer }
+    .demo-menu button.active { background: var(--accent); color: white; border-color: var(--accent) }
+    .meter { width: 100%; height: 24px; background: var(--surface-variant); border-radius: 12px; overflow: hidden; margin: 8px 0; }
+    .meter-fill { height: 100%; background: var(--success); width: var(--percent%); transition: width 0.3s ease }
+    .meter-danger { background: var(--danger) }
+    .meter-warning { background: var(--warning) }
+    .tier-badge { padding: 4px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; }
+    .tier-verified { background: var(--success); color: white }
+    .tier-likely { background: var(--success); color: white }
+    .tier-suspicious { background: var(--warning); color: white }
+    .tier-unsafe { background: var(--danger); color: white }
+    .reason-chip { display: inline-block; padding: 4px 8px; background: var(--surface-variant); border-radius: 10px; font-size: 0.75rem; color: var(--muted); margin: 2px }
+    .offline-badge { background: var(--warning); color: white; padding: 2px 6px; border-radius: 10px; font-size: 0.7rem; margin: 2px }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Demo menu -->
+    <div class="demo-menu">
+      <button class="active" data-view="home">Home</button>
+      <button data-view="emergency">Emergency</button>
+      <button data-view="verify">Verify</button>
+      <button data-view="result">Result</button>
+      <button data-view="settings">Settings</button>
+    </div>
+
+    <!-- Emergency bar (always visible) -->
+    <div class="emergency-bar">
+      <div class="container">
+        <span class="num-btn active">112</span>
+        <span class="num-btn">1930</span>
+        <span class="num-btn">15100</span>
+      </div>
+    </div>
+
+    <!-- Main content -->
+    <main id="view-home" class="view active">
+      <h1>LegalEyez v2</h1>
+      <p class="sub">Private by design. Nothing is saved on this device.</p>
+
+      <div class="grid col2">
+        <div class="card">
+          <h3>🚨 Emergency Help</h3>
+          <p>Describe what's happening — by voice or text — and get a step-by-step action plan.</p>
+          <button class="button" onclick="switchView('emergency')">Open Emergency</button>
+        </div>
+        <div class="card">
+          <h3>📄 Verify a Document</h3>
+          <p>Scan or upload a document and get a quick authenticity and scam-risk read.</p>
+          <button class="button" onclick="switchView('verify')">Open Verify</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>ℹ️ About</h3>
+        <p>LegalEyez gives you information and next steps — it is not a lawyer and this is not legal advice. Risk scores are indicators, not certifications. In an emergency, always call 112 first.</p>
+      </div>
+    </main>
+
+    <main id="view-emergency" class="view">
+      <h2>Emergency Help</h2>
+      <p>Hold to describe what's happening, or type below.</p>
+
+      <div class="grid">
+        <div>
+          <button class="button" onclick="startMockRecording()" id="micBtn">Hold to Record</button>
+          <input type="text" id="textInput" placeholder="Type what happened…" style="width:100%; padding:8px; margin-top:8px; border-radius:8px; border:1px solid var(--border); background:var(--surface); color:var(--fg)" />
+        </div>
+        <div>
+          <p><strong>Consent:</strong> <button class="button button-success" style="font-size:0.85rem; padding:4px 8px;">On (off by default)</button></p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Action Plan</h3>
+        <p id="planText">Select a result from the demo menu to see a plan.</p>
+      </div>
+
+      <div class="card">
+        <h3>Nearest Authority</h3>
+        <p>NALSA free legal aid · 15100</p>
+        <button class="button button-success" style="width:100%; font-size:0.85rem; padding:4px 8px;">Call 15100</button>
+        <button class="button button-secondary" style="width:100%; font-size:0.85rem; padding:4px 8px;">Open in maps</button>
+      </div>
+
+      <div class="emergency-bar">
+        <div class="container">
+          <span class="num-btn active">112</span>
+          <span class="num-btn">1930</span>
+          <span class="num-btn">15100</span>
+        </div>
+      </div>
+    </main>
+
+    <main id="view-verify" class="view">
+      <h2>Verify a Document</h2>
+      <p>Upload or select a sample document to analyze.</p>
+
+      <div class="grid">
+        <div>
+          <button class="button" onclick="switchResult('verified')">Verified ✅</button>
+          <button class="button" onclick="switchResult('likely')">Likely genuine 🟢</button>
+          <button class="button" onclick="switchResult('suspicious')">Suspicious 🟡</button>
+          <button class="button" onclick="switchResult('unsafe')">Unsafe ❌</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Authenticity</h3>
+        <div class="meter" id="meter-auth">
+          <div class="meter-fill" style="width: 75%"></div>
+        </div>
+        <div>75%</div>
+      </div>
+      <div class="card">
+        <h3>Scam Intent</h3>
+        <div class="meter meter-danger" id="meter-scam">
+          <div class="meter-fill" style="width: 15%"></div>
+        </div>
+        <div>15%</div>
+      </div>
+    </main>
+
+    <main id="view-result" class="view" style="display:none">
+      <h2>Verification Result</h2>
+      <div class="grid col2">
+        <div class="card">
+          <span class="tier-badge tier-verified">Likely genuine</span>
+          <div class="meter" id="result-meter">
+            <div class="meter-fill" style="width: 75%"></div>
+          </div>
+          <div>75%</div>
+        </div>
+        <div class="card">
+          <span class="tier-badge tier-suspicious">Use caution</span>
+          <div class="meter meter-danger" id="result-meter2">
+            <div class="meter-fill" style="width: 25%"></div>
+          </div>
+          <div>25%</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Why</h3>
+        <div class="reason-chip">Signature present, quality good</div>
+        <div class="reason-chip">No suspicious editing software detected in PDF metadata</div>
+        <div class="reason-chip">Layout matches common formats for this document type</div>
+      </div>
+
+      <div class="card">
+        <h3>Confirm with issuing body</h3>
+        <p>Before acting, ask the organization that issued this document to confirm it is real. Call or visit them.</p>
+        <button class="button button-success" style="width:100%; font-size:0.85rem; padding:4px 8px;">Contact issuing body</button>
+      </div>
+    </main>
+
+    <main id="view-settings" class="view">
+      <h2>Settings</h2>
+      <div class="grid">
+        <div>
+          <label>Language</label>
+          <button class="button-secondary" onclick="setLang('en')">English</button>
+          <button class="button-secondary" onclick="setLang('hi')">हिन्दी</button>
+        </div>
+        <div>
+          <label>Consent</label>
+          <button class="button-success" onclick="toggleConsent()">On</button>
+          <button class="button-secondary" onclick="toggleConsent()">Off</button>
+        </div>
+      </div>
+      <p>Nothing is ever saved on this device. Risk scores are indicators, not certifications.</p>
+    </main>
+  </div>
+
+  <script>
+    function switchView(v) {
+      document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));
+      document.getElementById('view-'+v).classList.add('active');
+      document.querySelectorAll('.demo-menu button').forEach(x=>x.classList.remove('active'));
+      event.target.classList.add('active');
+    }
+
+    function switchResult(t) {
+      const tiers = { verified: 'verified', likely: 'likely', suspicious: 'suspicious', unsafe: 'unsafe' };
+      document.querySelectorAll('.view').forEach(x=>x.style.display='none');
+      document.getElementById('view-result').style.display='block';
+      document.querySelectorAll('.tier-badge').forEach(x=>x.classList.remove('tier-verified','tier-likely','tier-suspicious','tier-unsafe'));
+      document.querySelector('.tier-badge').classList.add(tiers[t]);
+      document.querySelectorAll('.meter-fill').forEach(x=>x.style.width='75%');
+      document.querySelectorAll('.meter-fill')[1].style.width='25%';
+    }
+
+    function setLang(l) { alert('Language set to: ' + l) }
+    function toggleConsent() { alert('Consent toggled') }
+
+    // Initialize at home
+    switchView('home');
+  </script>
+</body>
+</html>
