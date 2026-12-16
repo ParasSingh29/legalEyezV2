@@ -8,6 +8,15 @@
       content="width=device-width, initial-scale=1, shrink-to-fit=no"
     />
     <title>LegalEYEZ</title>
+    <script>
+      if (location.pathname.startsWith("/legalEyezV2")) {
+        history.replaceState(
+          null,
+          "",
+          location.pathname.replace(/^\/legalEyezV2/, "") || "/"
+        );
+      }
+    </script>
     <link rel="icon" href="./favicon.ico" />
     <link
       rel="stylesheet"
