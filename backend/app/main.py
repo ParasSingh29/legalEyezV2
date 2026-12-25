@@ -281,9 +281,24 @@ async def triage_endpoint(request: Request):
     return classifier.triage(text, gemini_opt_in=gemini_opt_in, settings=SETTINGS, language=language)
 
 
+_WHISPER_LANG_MAP = {
+    "english": "en",
+    "hinglish": "en",
+    "hindi": "hi",
+    "bengali": "bn",
+    "marathi": "mr",
+    "tamil": "ta",
+    "telugu": "te",
+    "gujarati": "gu",
+    "kannada": "kn",
+    "malayalam": "ml",
+    "punjabi": "pa",
+}
+
+
 # ------------------------------------------------------------- audio transcription (Groq Whisper)
 @app.post("/api/transcribe")
-async def transcribe_endpoint(file: UploadFile = File(...)):
+async def transcribe_endpoint(request: Request):
     """Transcribe uploaded/recorded audio in memory via Groq whisper-large-v3-turbo."""
     import json as _json
     import urllib.error as _urlerr
@@ -296,25 +311,53 @@ async def transcribe_endpoint(file: UploadFile = File(...)):
     if not groq_key:
         raise HTTPException(503, "GROQ_API_KEY is not configured for voice transcription.")
 
-    audio_bytes = await file.read()
+    form = await request.form()
+    upload = form.get("file")
+    if upload is None or not hasattr(upload, "read"):
+        raise HTTPException(400, "No audio file provided.")
+
+    audio_bytes = await upload.read()
     if not audio_bytes:
         raise HTTPException(400, "Empty audio file.")
 
-    filename = file.filename or "recording.webm"
-    content_type = file.content_type or "audio/webm"
+    raw_lang = str(form.get("language") or "auto").strip().lower()
+    iso_lang = None
+    for key, code in _WHISPER_LANG_MAP.items():
+        if key in raw_lang:
+            iso_lang = code
+            break
+
+    filename = getattr(upload, "filename", None) or "recording.webm"
+    content_type = getattr(upload, "content_type", None) or "audio/webm"
     boundary = f"----LegalEYEZ{uuid.uuid4().hex}"
 
     parts = [
         f"--{boundary}\r\n".encode("utf-8"),
-        f'Content-Disposition: form-data; name="model"\r\n\r\n'.encode("utf-8"),
+        b'Content-Disposition: form-data; name="model"\r\n\r\n',
         b"whisper-large-v3-turbo\r\n",
+    ]
+    if iso_lang:
+        parts.extend([
+            f"--{boundary}\r\n".encode("utf-8"),
+            b'Content-Disposition: form-data; name="language"\r\n\r\n',
+            f"{iso_lang}\r\n".encode("utf-8"),
+        ])
+    else:
+        # Bias slightly toward clean Latin/Devanagari recognition rather than mis-guessing rare scripts
+        parts.extend([
+            f"--{boundary}\r\n".encode("utf-8"),
+            b'Content-Disposition: form-data; name="prompt"\r\n\r\n',
+            b"Indian legal help query in English, Hindi, or regional Indian language.\r\n",
+        ])
+
+    parts.extend([
         f"--{boundary}\r\n".encode("utf-8"),
         f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode("utf-8"),
         f"Content-Type: {content_type}\r\n\r\n".encode("utf-8"),
         audio_bytes,
         b"\r\n",
         f"--{boundary}--\r\n".encode("utf-8"),
-    ]
+    ])
     body = b"".join(parts)
 
     req = _req.Request(

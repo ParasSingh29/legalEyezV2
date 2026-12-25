@@ -62,6 +62,7 @@ export default function Service1Screen() {
     try {
       const form = new FormData();
       form.append('file', blob, filename);
+      form.append('language', language);
       const resp = await fetch(`${API_BASE}/api/transcribe`, {
         method: 'POST',
         body: form,
