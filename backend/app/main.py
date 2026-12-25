@@ -11,11 +11,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import jwt
-from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import Body, Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from . import asr, classifier, db
+from . import classifier, db
 from .config import load_settings
 
 SETTINGS = load_settings()
@@ -255,36 +255,6 @@ async def verify_endpoint(
     return result
 
 
-# ------------------------------------------------------ transcribe (Whisper ASR)
-@app.post("/api/transcribe")
-async def transcribe_endpoint(
-    file: UploadFile = File(...),
-    language: str = Form("auto"),
-):
-    """Service 1 Whisper speech-to-text endpoint.
-
-    Processes uploaded audio with the checkpoint configured in app_config.yaml
-    and deletes any temporary file immediately after transcription.
-    """
-    audio_bytes = await file.read()
-    if not audio_bytes:
-        raise HTTPException(400, "Empty audio file")
-
-    try:
-        return asr.transcribe_audio_bytes(
-            audio_bytes,
-            filename=file.filename or "recording.webm",
-            language=language,
-            checkpoint=SETTINGS.whisper_checkpoint,
-        )
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    except ImportError as exc:
-        raise HTTPException(503, f"Whisper dependency missing: {exc}") from exc
-    except RuntimeError as exc:
-        raise HTTPException(503, str(exc)) from exc
-
-
 # ------------------------------------------------------ triage (Milestone 5-6)
 @app.post("/api/triage")
 async def triage_endpoint(request: Request):
@@ -427,7 +397,6 @@ def health():
         "maps_configured": bool(SETTINGS.maps_api_key),
         "emergency_numbers": SETTINGS.emergency,
         "assets": dict(getattr(app.state, "asset_report", {})),
-        "whisper": asr.whisper_status(SETTINGS.whisper_checkpoint),
         "plugins": [p.id for p in _PLUGINS],
         "notice": "Information and triage only — not legal advice. Never use 'Safe' as a verdict.",
     }
