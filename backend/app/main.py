@@ -281,6 +281,63 @@ async def triage_endpoint(request: Request):
     return classifier.triage(text, gemini_opt_in=gemini_opt_in, settings=SETTINGS, language=language)
 
 
+# ------------------------------------------------------------- audio transcription (Groq Whisper)
+@app.post("/api/transcribe")
+async def transcribe_endpoint(file: UploadFile = File(...)):
+    """Transcribe uploaded/recorded audio in memory via Groq whisper-large-v3-turbo."""
+    import json as _json
+    import urllib.error as _urlerr
+    import urllib.request as _req
+    import uuid
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not groq_key:
+        raise HTTPException(503, "GROQ_API_KEY is not configured for voice transcription.")
+
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(400, "Empty audio file.")
+
+    filename = file.filename or "recording.webm"
+    content_type = file.content_type or "audio/webm"
+    boundary = f"----LegalEYEZ{uuid.uuid4().hex}"
+
+    parts = [
+        f"--{boundary}\r\n".encode("utf-8"),
+        f'Content-Disposition: form-data; name="model"\r\n\r\n'.encode("utf-8"),
+        b"whisper-large-v3-turbo\r\n",
+        f"--{boundary}\r\n".encode("utf-8"),
+        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode("utf-8"),
+        f"Content-Type: {content_type}\r\n\r\n".encode("utf-8"),
+        audio_bytes,
+        b"\r\n",
+        f"--{boundary}--\r\n".encode("utf-8"),
+    ]
+    body = b"".join(parts)
+
+    req = _req.Request(
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {groq_key}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "User-Agent": "LegalEYEZ/2.0",
+        },
+        method="POST",
+    )
+    try:
+        with _req.urlopen(req, timeout=30) as resp:
+            data = _json.loads(resp.read().decode("utf-8"))
+            return {"text": str(data.get("text") or "").strip()}
+    except _urlerr.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="ignore")[:200]
+        raise HTTPException(502, f"Transcription failed ({exc.code}): {detail}")
+    except Exception as exc:
+        raise HTTPException(502, f"Transcription error: {type(exc).__name__}")
+
+
 # ------------------------------------------------------------- health
 @app.get("/api/health")
 def health():

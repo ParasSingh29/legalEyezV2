@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
+import { getDocumentAsync } from 'expo-document-picker';
 
 import { API_BASE } from '@/lib/api';
 import { MapStubBody } from '@/components/map-stub';
@@ -44,11 +45,96 @@ export default function Service1Screen() {
   const [language, setLanguage] = useState('auto');
   const [showLangPicker, setShowLangPicker] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<any>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
   const [consent, setConsent] = useState(false);
   const [addGis, setAddGis] = useState(false);
   const [result, setResult] = useState<{ summary: string; aspects: string[]; steps: string[] } | null>(null);
   const [showMap, setShowMap] = useState(false);
   const [showModal, setShowModal] = useState(false);
+
+  async function transcribeAudio(blob: Blob, filename: string) {
+    setTranscribing(true);
+    setVoiceError(null);
+    try {
+      const form = new FormData();
+      form.append('file', blob, filename);
+      const resp = await fetch(`${API_BASE}/api/transcribe`, {
+        method: 'POST',
+        body: form,
+      });
+      if (!resp.ok) {
+        const err = await resp.text();
+        setVoiceError(`Transcription failed (${resp.status}). ${err.slice(0, 120)}`);
+        return;
+      }
+      const data = await resp.json();
+      if (data.text) {
+        setText((prev) => (prev.trim() ? `${prev.trim()} ${data.text}` : data.text));
+      } else {
+        setVoiceError('No speech detected. Please speak clearly and try again.');
+      }
+    } catch {
+      setVoiceError('Could not reach transcription server. Please try again.');
+    } finally {
+      setTranscribing(false);
+    }
+  }
+
+  async function toggleSpeak() {
+    setVoiceError(null);
+    if (Platform.OS !== 'web' || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setVoiceError('Live microphone recording is supported in modern browsers. Use the Audio upload button or type below.');
+      return;
+    }
+
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (ev: BlobEvent) => {
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        const ext = (recorder.mimeType || '').includes('ogg') ? 'ogg' : (recorder.mimeType || '').includes('mp4') ? 'm4a' : 'webm';
+        void transcribeAudio(blob, `recording.${ext}`);
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch {
+      setVoiceError('Microphone permission denied or unavailable. Please allow mic access or type below.');
+    }
+  }
+
+  async function pickAudio() {
+    setVoiceError(null);
+    const out = await getDocumentAsync({ type: ['audio/*'], copyToCacheDirectory: false });
+    if (out.canceled || !out.assets?.length) return;
+    const asset = out.assets[0];
+    try {
+      const blob = asset.file ?? (await (await fetch(asset.uri)).blob());
+      await transcribeAudio(blob, asset.name || 'audio.wav');
+    } catch {
+      setVoiceError('Could not read selected audio file.');
+    }
+  }
 
   async function onSend() {
     if (!text.trim() || busy) return;
@@ -110,16 +196,27 @@ export default function Service1Screen() {
         <SectionCard className="mt-5">
           <View className="flex-row gap-2">
             <Pressable
-              onPress={() => setText((v) => (v ? v : t('service1.editableTranscriptPlaceholder')))
-              }
-              className="h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-xl2 bg-navy shadow-card"
+              onPress={toggleSpeak}
+              disabled={transcribing}
+              className={`h-[52px] flex-1 flex-row items-center justify-center gap-2 rounded-xl2 shadow-card ${
+                recording ? 'bg-[#B91C1C]' : 'bg-navy'
+              }`}
               accessibilityRole="button"
             >
-              <MaterialCommunityIcons name="candle" size={18} color="#FFFFFF" />
-              <Text className="text-sm font-semibold text-white">{t('service1.tapToSpeak')}</Text>
+              <MaterialCommunityIcons
+                name={recording ? 'stop-circle-outline' : 'microphone'}
+                size={20}
+                color="#FFFFFF"
+              />
+              <Text className="text-sm font-semibold text-white">
+                {transcribing ? 'Transcribing…' : recording ? 'Stop Recording' : t('service1.tapToSpeak')}
+              </Text>
             </Pressable>
-            <SecondaryButton icon="⬆" label={t('service1.uploadAudio')} onPress={() => {}} />
+            <SecondaryButton icon="⬆" label={t('service1.uploadAudio')} onPress={pickAudio} />
           </View>
+          {voiceError ? (
+            <Text className="mt-2 text-xs text-[#B91C1C]">{voiceError}</Text>
+          ) : null}
 
           <Pressable
             onPress={() => setShowLangPicker((v) => !v)}
