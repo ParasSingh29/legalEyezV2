@@ -572,37 +572,61 @@ def triage(
             try:
                 import json as _json
                 import urllib.request as _req
-                lang_rule = (
-                    "Respond in the EXACT same language and script the user wrote in "
-                    "(e.g., Hindi in Devanagari, Hinglish in Roman script, Tamil, Telugu, Bengali, "
-                    "Marathi, Gujarati, Kannada, Malayalam, Punjabi, etc.)."
-                    if language == "auto"
-                    else f"Respond in {language} (clear, simple language suitable for a lay user in India)."
-                )
+                if language == "auto":
+                    if re.search(r"[\u0A80-\u0AFF]", cleaned):
+                        lang_rule = "Respond strictly in Gujarati (ગુજરાતી script)."
+                    elif re.search(r"[\u0B80-\u0BFF]", cleaned):
+                        lang_rule = "Respond strictly in Tamil (தமிழ் script)."
+                    elif re.search(r"[\u0C00-\u0C7F]", cleaned):
+                        lang_rule = "Respond strictly in Telugu (తెలుగు script)."
+                    elif re.search(r"[\u0980-\u09FF]", cleaned):
+                        lang_rule = "Respond strictly in Bengali (বাংলা script)."
+                    elif re.search(r"[\u0C80-\u0CFF]", cleaned):
+                        lang_rule = "Respond strictly in Kannada (ಕನ್ನಡ script)."
+                    elif re.search(r"[\u0D00-\u0D7F]", cleaned):
+                        lang_rule = "Respond strictly in Malayalam (മലയാളം script)."
+                    elif re.search(r"[\u0A00-\u0A7F]", cleaned):
+                        lang_rule = "Respond strictly in Punjabi (Gurmukhi script)."
+                    elif re.search(r"[\u0900-\u097F]", cleaned):
+                        lang_rule = "Respond strictly in Hindi (Devanagari script)."
+                    else:
+                        lang_rule = (
+                            "Respond STRICTLY in clear, simple English (Latin script only). "
+                            "Do NOT reply in Hindi or Devanagari unless the user explicitly wrote in Hindi."
+                        )
+                else:
+                    lang_rule = (
+                        f"Respond STRICTLY in {language} "
+                        "(clear, simple language suitable for a lay user in India)."
+                    )
                 body = _json.dumps({
                     "model": "openai/gpt-oss-20b",
                     "messages": [
                         {
                             "role": "system",
                             "content": (
-                                "You are LegalEYEZ, an Indian legal triage assistant. "
+                                "You are LegalEYEZ, an Indian emergency legal triage assistant. "
                                 "Provide information and triage only (never legal advice). "
                                 "Use only real, accurate Indian laws and official bodies "
-                                "(e.g., POSH Act 2013 with ICC/LCC/shebox.wcd.gov.in, BNS 2023, Code on Wages 2019, "
-                                "Model Tenancy Act 2021, 112, 1930, 181, 15100 — never invent acronyms). "
+                                "(e.g., BNS 2023 instead of IPC, Motor Vehicles Act 1988 & Rule 139 CMVR for DigiLocker/mParivahan validity, "
+                                "POSH Act 2013 with ICC/LCC/shebox.wcd.gov.in, Code on Wages 2019, "
+                                "Model Tenancy Act 2021, 112, 1930, 181, 15100 — never invent section numbers or acronyms). "
                                 f"{lang_rule} "
                                 "Reply ONLY with valid JSON: "
-                                '{"summary": "2-3 clear sentences summarizing the situation and applicable Indian authority/portal", '
-                                '"legal_aspects": ["Applicable Indian Act/Section 1 and brief meaning", "Applicable Act/Section 2"], '
-                                '"next_steps": ["step 1", "step 2", "step 3", "step 4"]} '
+                                '{"summary": "2-3 clear sentences directly addressing the user\'s exact situation and rights", '
+                                '"legal_aspects": ["Applicable Indian Act/Rule and brief accurate meaning", "Applicable Act/Rule 2"], '
+                                '"next_steps": ["Step 1: RIGHT NOW / ON THE SPOT — immediate calm, safe action to take right this moment", '
+                                '"Step 2: Evidence to capture right now (names, badge, photo/video, receipts, screenshots)", '
+                                '"Step 3: Immediate complaint / escalation channel (portal, senior officer, helpline)", '
+                                '"Step 4: Formal follow-up & free legal aid (15100 / DLSA / court)"]} '
                                 "Do NOT include '1.' or '2.' prefixes inside next_steps strings. "
-                                "Make legal_aspects and next_steps specific and practical for the user's exact issue."
+                                "ALWAYS start next_steps[0] with what the user should do RIGHT NOW in the middle of the situation before telling them to visit any office or police station."
                             ),
                         },
                         {"role": "user", "content": cleaned},
                     ],
                     "temperature": 0.2,
-                    "max_tokens": 1500,
+                    "max_tokens": 1600,
                     "reasoning_effort": "low",
                 }).encode("utf-8")
                 req = _req.Request(
