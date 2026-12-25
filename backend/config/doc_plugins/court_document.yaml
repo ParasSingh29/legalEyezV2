@@ -1,0 +1,10 @@
+# Document-type plugin — court filings & notices (stub in M1)
+id: court_document
+label_en: "Court Filing / Notice"
+label_hi: "न्यायालय आवेदन / नोटिस"
+enabled: true
+keywords:
+  en: ["court", "plaint", "defendant", "judgment", "decree", "notice", "filing"]
+  hi: ["न्यायालय", "मामला", "कार्यवाही", "नोटिस", "देखारा"]
+notes:
+  citations_required_from_corpus: true

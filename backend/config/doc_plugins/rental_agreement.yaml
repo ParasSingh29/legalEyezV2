@@ -1,0 +1,18 @@
+# Document-type plugin — rental agreements (used by M2+ scoring; stub in M1)
+id: rental_agreement
+label_en: "Rental / Tenancy Agreement"
+label_hi: "किराना / किराये का अनुबंध"
+enabled: true
+keywords:
+  en: ["rent", "rental", "tenancy", "tenant", "landlord", "lease", "deposit", "eviction"]
+  hi: ["किराया", "किरायेदार", "मालिक", "कब्जा", "मुकामा"]
+fields:
+  - name: "parties"
+    required: true
+    note_en: "Landlord & tenant names"
+  - name: "rent_amount"
+    required: true
+  - name: "tenure"
+    required: false
+notes:
+  tier_c_weights_override: null   # falls back to global weights (M2)

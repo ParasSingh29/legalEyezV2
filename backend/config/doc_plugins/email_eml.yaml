@@ -1,0 +1,15 @@
+# Document-type plugin — emails (.eml) — scam-intent pre-checks (M2+); stub in M1
+id: email_eml
+label_en: "Email (.eml)"
+label_hi: "ईमेल (.eml)"
+enabled: true
+keywords:
+  en: ["from:", "to:", "subject:", "mime-version"]
+scam_indicators:
+  - "urgent wire transfer"
+  - "gift card"
+  - "verify your account immediately"
+notes:
+  header_checks:
+    - "from_header_present"
+    - "reply_to_mismatch"

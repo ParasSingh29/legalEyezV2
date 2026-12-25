@@ -1,0 +1,13 @@
+# Document-type plugin — government IDs / correspondence (Tier B targets; stub in M1)
+id: govt_id_correspondence
+label_en: "Government ID / Official Correspondence"
+label_hi: "सरकारी पहचान / आधिकारिक पत्र"
+enabled: true
+keywords:
+  en: ["aadhaar", "voter", "pan", "driving licence", "epic", "govt", "official"]
+  hi: ["आधार", "वोटर", "पैन", "लाइसेंस", "सरकारी"]
+qr_check:
+  # Tier B will decode QR and cross-check against backend/certs/uidai/ (M3)
+  schemes: ["uidai-qr", "generic"]
+notes:
+  tier_b_expected: true

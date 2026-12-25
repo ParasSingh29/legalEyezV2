@@ -1,0 +1,44 @@
+# LegalEYEZ v2 — application config (non-secret).
+# Rule: secrets (keys) live ONLY in .env; model IDs / weights / thresholds
+# live here. See .agents/rules/secrets-and-config.md.
+
+app:
+  name: "LegalEYEZ v2"
+  environment: dev
+
+auth:
+  jwt_algorithm: HS256
+  access_token_minutes: 480
+  dev_reset_token_ttl_minutes: 30
+
+models:
+  gemini:
+    api_key_env: GEMINI_API_KEY
+    model_id: gemini-2.5-flash
+  whisper:
+    checkpoint: openai/whisper-small
+  rag:
+    embedding_model: sentence-transformers/all-MiniLM-L6-v2
+    ocr: tesseract
+
+maps:
+  provider: google
+  api_key_env: GOOGLE_MAPS_API_KEY
+
+emergency_numbers:
+  police: "112"
+  women_helpline: "1930"
+  child_line: "15100"
+
+tier_c:
+  weights:
+    w1: 0.4
+    w2: 0.3
+    w3: 0.2
+    w4: 0.1
+  neutral_cauth: 0.5
+  cap_pling: 1.0
+  cap_pint: 1.0
+  thresholds:
+    verified_min: 80
+    suspicious_cap: 60

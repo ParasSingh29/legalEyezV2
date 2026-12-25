@@ -1,0 +1,39 @@
+# Secrets — never commit
+.env
+mobile/.env
+*.key
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Dev database
+backend/app/*.db
+backend/app/*.db-*
+
+# Staged assets (git-ignored per AGENTS.md)
+backend/corpus/*
+backend/certs/cca/*
+backend/certs/uidai/*
+!backend/corpus/README.md
+!backend/corpus/.gitkeep
+!backend/certs/cca/README.md
+!backend/certs/cca/.gitkeep
+!backend/certs/uidai/README.md
+!backend/certs/uidai/.gitkeep
+
+# Expo
+mobile/node_modules/
+mobile/.expo/
+mobile/dist/
+*.jks
+*.keystore
+*.p8
+.pnpdb
+
+# OS
+.DS_Store
+Thumbs.db
