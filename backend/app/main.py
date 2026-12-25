@@ -326,14 +326,58 @@ _WHISPER_LANG_MAP = {
 }
 
 
+def _call_groq_whisper(groq_key: str, audio_bytes: bytes, filename: str, content_type: str, iso_lang: str | None) -> str:
+    """Blocking Groq Whisper upload helper (run inside asyncio.to_thread)."""
+    import json as _json
+    import urllib.request as _req
+    import uuid
+
+    clean_ctype = content_type.split(";", 1)[0].strip() or "audio/webm"
+    boundary = f"----LegalEYEZ{uuid.uuid4().hex}"
+
+    parts = [
+        f"--{boundary}\r\n".encode("utf-8"),
+        b'Content-Disposition: form-data; name="model"\r\n\r\n',
+        b"whisper-large-v3-turbo\r\n",
+    ]
+    if iso_lang:
+        parts.extend([
+            f"--{boundary}\r\n".encode("utf-8"),
+            b'Content-Disposition: form-data; name="language"\r\n\r\n',
+            f"{iso_lang}\r\n".encode("utf-8"),
+        ])
+
+    parts.extend([
+        f"--{boundary}\r\n".encode("utf-8"),
+        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode("utf-8"),
+        f"Content-Type: {clean_ctype}\r\n\r\n".encode("utf-8"),
+        audio_bytes,
+        b"\r\n",
+        f"--{boundary}--\r\n".encode("utf-8"),
+    ])
+    body = b"".join(parts)
+
+    req = _req.Request(
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {groq_key}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "User-Agent": "LegalEYEZ/2.0",
+        },
+        method="POST",
+    )
+    with _req.urlopen(req, timeout=20) as resp:
+        data = _json.loads(resp.read().decode("utf-8"))
+        return str(data.get("text") or "").strip()
+
+
 # ------------------------------------------------------------- audio transcription (Groq Whisper)
 @app.post("/api/transcribe")
 async def transcribe_endpoint(request: Request):
     """Transcribe uploaded/recorded audio in memory via Groq whisper-large-v3-turbo."""
-    import json as _json
+    import asyncio
     import urllib.error as _urlerr
-    import urllib.request as _req
-    import uuid
     from dotenv import load_dotenv
 
     load_dotenv()
@@ -359,51 +403,12 @@ async def transcribe_endpoint(request: Request):
 
     filename = getattr(upload, "filename", None) or "recording.webm"
     content_type = getattr(upload, "content_type", None) or "audio/webm"
-    boundary = f"----LegalEYEZ{uuid.uuid4().hex}"
 
-    parts = [
-        f"--{boundary}\r\n".encode("utf-8"),
-        b'Content-Disposition: form-data; name="model"\r\n\r\n',
-        b"whisper-large-v3-turbo\r\n",
-    ]
-    if iso_lang:
-        parts.extend([
-            f"--{boundary}\r\n".encode("utf-8"),
-            b'Content-Disposition: form-data; name="language"\r\n\r\n',
-            f"{iso_lang}\r\n".encode("utf-8"),
-        ])
-    else:
-        # Bias slightly toward clean Latin/Devanagari recognition rather than mis-guessing rare scripts
-        parts.extend([
-            f"--{boundary}\r\n".encode("utf-8"),
-            b'Content-Disposition: form-data; name="prompt"\r\n\r\n',
-            b"Indian legal help query in English, Hindi, or regional Indian language.\r\n",
-        ])
-
-    parts.extend([
-        f"--{boundary}\r\n".encode("utf-8"),
-        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode("utf-8"),
-        f"Content-Type: {content_type}\r\n\r\n".encode("utf-8"),
-        audio_bytes,
-        b"\r\n",
-        f"--{boundary}--\r\n".encode("utf-8"),
-    ])
-    body = b"".join(parts)
-
-    req = _req.Request(
-        "https://api.groq.com/openai/v1/audio/transcriptions",
-        data=body,
-        headers={
-            "Authorization": f"Bearer {groq_key}",
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "User-Agent": "LegalEYEZ/2.0",
-        },
-        method="POST",
-    )
     try:
-        with _req.urlopen(req, timeout=30) as resp:
-            data = _json.loads(resp.read().decode("utf-8"))
-            return {"text": str(data.get("text") or "").strip()}
+        text = await asyncio.to_thread(
+            _call_groq_whisper, groq_key, audio_bytes, filename, content_type, iso_lang
+        )
+        return {"text": text}
     except _urlerr.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="ignore")[:200]
         raise HTTPException(502, f"Transcription failed ({exc.code}): {detail}")
