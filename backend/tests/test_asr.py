@@ -67,3 +67,32 @@ def test_health_includes_whisper_status():
     assert "whisper" in data
     assert data["whisper"]["checkpoint"] == "openai/whisper-small"
     assert data["whisper"]["model_name"] == "small"
+    assert "groq_fallback_configured" in data["whisper"]
+
+
+def test_transcribe_uses_groq_when_no_local_whisper(monkeypatch):
+    monkeypatch.setattr(asr, "_local_whisper_installed", lambda: False)
+    monkeypatch.setattr(asr, "_groq_api_key", lambda: "test-key")
+
+    def fake_groq(audio_bytes: bytes, *, filename: str, lang_code, api_key: str):
+        assert audio_bytes == b"cloud-audio"
+        assert filename == "voice.webm"
+        assert lang_code == "hi"
+        assert api_key == "test-key"
+        return {
+            "text": "mera vetan nahi mila",
+            "language": "hi",
+            "model": "whisper-large-v3-turbo",
+            "device": "groq_api",
+            "fp16": False,
+        }
+
+    monkeypatch.setattr(asr, "_transcribe_groq", fake_groq)
+    out = asr.transcribe_audio_bytes(
+        b"cloud-audio",
+        filename="voice.webm",
+        language="Hindi (हिन्दी)",
+        checkpoint="openai/whisper-small",
+    )
+    assert out["device"] == "groq_api"
+    assert out["text"] == "mera vetan nahi mila"
