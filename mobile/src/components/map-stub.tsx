@@ -96,6 +96,8 @@ export function MapStubBody() {
   const [status, setStatus] = useState<'loading' | 'live' | 'fallback'>('loading');
   const [pins, setPins] = useState<PlacePin[]>([]);
   const [fetchingPins, setFetchingPins] = useState(false);
+  const [fetchError, setFetchError] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
   const [filter, setFilter] = useState<Category>('all');
 
   useEffect(() => {
@@ -117,66 +119,106 @@ export function MapStubBody() {
     if (status === 'loading') return;
     let cancelled = false;
     setFetchingPins(true);
+    setFetchError(false);
 
     const query = `
-      [out:json][timeout:12];
+      [out:json][timeout:10];
       (
-        node["amenity"="police"](around:6000,${coords.lat},${coords.lng});
-        way["amenity"="police"](around:6000,${coords.lat},${coords.lng});
-        node["amenity"="courthouse"](around:10000,${coords.lat},${coords.lng});
-        way["amenity"="courthouse"](around:10000,${coords.lat},${coords.lng});
-        node["office"="lawyer"](around:6000,${coords.lat},${coords.lng});
-        node["name"~"legal aid|legal services|dlsa|nalsa",i](around:12000,${coords.lat},${coords.lng});
+        nwr["amenity"="police"](around:5000,${coords.lat},${coords.lng});
+        nwr["amenity"="courthouse"](around:10000,${coords.lat},${coords.lng});
+        node["office"="lawyer"](around:5000,${coords.lat},${coords.lng});
       );
-      out center 25;
+      out center 60;
     `;
 
-    fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: `data=${encodeURIComponent(query)}`,
-    })
-      .then((r) => r.json())
-      .then((data) => {
-        if (cancelled) return;
-        const found: PlacePin[] = [];
-        for (const el of data?.elements ?? []) {
-          const lat = el.lat ?? el.center?.lat;
-          const lng = el.lon ?? el.center?.lon;
-          if (typeof lat !== 'number' || typeof lng !== 'number') continue;
-          const tags = el.tags ?? {};
-          const rawName = String(tags.name ?? '').trim();
-          const low = rawName.toLowerCase();
-          let category: 'police' | 'court' | 'legal_aid' = 'police';
-          if (tags.amenity === 'courthouse') category = 'court';
-          else if (low.includes('legal aid') || low.includes('legal service') || low.includes('dlsa') || tags.office === 'lawyer')
-            category = 'legal_aid';
+    const mirrors = [
+      'https://overpass-api.de/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter',
+      'https://lz4.overpass-api.de/api/interpreter',
+    ];
 
-          const defaultLabel =
-            category === 'police' ? 'Police Station' : category === 'court' ? 'Court' : 'Legal Aid / Advocate';
-          found.push({
-            id: el.id,
-            name: rawName || defaultLabel,
-            category,
-            lat,
-            lng,
-            distanceKm: haversineKm(coords, { lat, lng }),
+    async function loadFromMirrors() {
+      for (const url of mirrors) {
+        if (cancelled) return;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+          const r = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `data=${encodeURIComponent(query)}`,
+            signal: controller.signal,
           });
+          if (!r.ok) continue;
+          const data = await r.json();
+          const elements = Array.isArray(data?.elements) ? data.elements : null;
+          if (!elements) continue;
+
+          const byCat: Record<PlacePin['category'], PlacePin[]> = {
+            police: [],
+            court: [],
+            legal_aid: [],
+          };
+          const seen = new Set<string>();
+          for (const el of elements) {
+            const lat = el.lat ?? el.center?.lat;
+            const lng = el.lon ?? el.center?.lon;
+            if (typeof lat !== 'number' || typeof lng !== 'number') continue;
+            const tags = el.tags ?? {};
+            const rawName = String(tags.name ?? '').trim();
+            const low = rawName.toLowerCase();
+            let category: PlacePin['category'] = 'police';
+            if (tags.amenity === 'courthouse') category = 'court';
+            else if (low.includes('legal aid') || low.includes('legal service') || low.includes('dlsa') || tags.office === 'lawyer')
+              category = 'legal_aid';
+
+            const key = `${category}-${rawName || `${lat.toFixed(4)},${lng.toFixed(4)}`}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+
+            const defaultLabel =
+              category === 'police' ? 'Police Station' : category === 'court' ? 'Court' : 'Legal Aid / Advocate';
+            byCat[category].push({
+              id: el.id,
+              name: rawName || defaultLabel,
+              category,
+              lat,
+              lng,
+              distanceKm: haversineKm(coords, { lat, lng }),
+            });
+          }
+
+          const merged: PlacePin[] = [
+            ...byCat.police.sort((a, b) => a.distanceKm - b.distanceKm).slice(0, 8),
+            ...byCat.court.sort((a, b) => a.distanceKm - b.distanceKm).slice(0, 8),
+            ...byCat.legal_aid.sort((a, b) => a.distanceKm - b.distanceKm).slice(0, 8),
+          ].sort((a, b) => a.distanceKm - b.distanceKm);
+
+          if (!cancelled) {
+            setPins(merged);
+            setFetchError(false);
+            setFetchingPins(false);
+          }
+          return;
+        } catch {
+          // try next mirror
+        } finally {
+          clearTimeout(timer);
         }
-        found.sort((a, b) => a.distanceKm - b.distanceKm);
-        setPins(found.slice(0, 15));
-      })
-      .catch(() => {
-        if (!cancelled) setPins([]);
-      })
-      .finally(() => {
-        if (!cancelled) setFetchingPins(false);
-      });
+      }
+      if (!cancelled) {
+        setPins([]);
+        setFetchError(true);
+        setFetchingPins(false);
+      }
+    }
+
+    void loadFromMirrors();
 
     return () => {
       cancelled = true;
     };
-  }, [coords.lat, coords.lng, status]);
+  }, [coords.lat, coords.lng, status, retryTick]);
 
   const visiblePins = useMemo(
     () => (filter === 'all' ? pins : pins.filter((p) => p.category === filter)),
@@ -277,7 +319,21 @@ export function MapStubBody() {
           })}
         </View>
       ) : !fetchingPins ? (
-        <Text className="text-xs text-inkSoft">No pins loaded for this filter nearby. Tap a helpline below.</Text>
+        <View className="flex-row items-center justify-between gap-2">
+          <Text className="flex-1 text-xs text-inkSoft">
+            {fetchError
+              ? 'Could not load nearby pins right now (map server busy).'
+              : 'No pins loaded for this filter nearby. Tap a helpline below.'}
+          </Text>
+          {fetchError ? (
+            <Pressable
+              onPress={() => setRetryTick((n) => n + 1)}
+              className="rounded-full border border-navy bg-white px-3 py-1"
+            >
+              <Text className="text-[11px] font-semibold text-navy">Retry</Text>
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
 
       <View className="flex-row gap-2">
