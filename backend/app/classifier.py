@@ -628,6 +628,7 @@ def triage(
                     "temperature": 0.2,
                     "max_tokens": 1600,
                     "reasoning_effort": "low",
+                    "response_format": {"type": "json_object"},
                 }).encode("utf-8")
                 req = _req.Request(
                     "https://api.groq.com/openai/v1/chat/completions",
@@ -644,7 +645,9 @@ def triage(
                     content = (data["choices"][0]["message"]["content"] or "").strip()
                     if content:
                         try:
-                            parsed = _json.loads(content)
+                            m = re.search(r"\{.*\}", content, re.DOTALL)
+                            raw_json = m.group(0) if m else content
+                            parsed = _json.loads(raw_json, strict=False)
                             if isinstance(parsed, dict) and parsed.get("summary"):
                                 summary_en = str(parsed["summary"]).strip()
                                 if isinstance(parsed.get("next_steps"), list) and parsed["next_steps"]:
@@ -654,7 +657,12 @@ def triage(
                             else:
                                 summary_en = content
                         except Exception:
-                            summary_en = content
+                            # Never dump raw JSON into the Summary box
+                            if '"summary"' in content:
+                                sm = re.search(r'"summary"\s*:\s*"((?:[^"\\]|\\.)*)"', content)
+                                summary_en = sm.group(1) if sm else summary_en
+                            else:
+                                summary_en = content
                         gemini_used = True
                         gemini_note = "Groq AI summary generated."
             except Exception as exc:

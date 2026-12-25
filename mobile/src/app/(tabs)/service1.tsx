@@ -148,16 +148,32 @@ export default function Service1Screen() {
       });
       if (resp.ok) {
         const data = await resp.json();
-        const aspects: string[] = Array.isArray(data.legal_aspects) && data.legal_aspects.length
-          ? data.legal_aspects.map((a: any) =>
+        let rawSummary: string = String(data.summary_en ?? data.summary ?? '');
+        let rawAspects: any[] = Array.isArray(data.legal_aspects) ? data.legal_aspects : [];
+        let rawSteps: any[] = Array.isArray(data.next_steps) ? data.next_steps : [];
+
+        // Safety net: if backend ever returned JSON inside summary string, unwrap it cleanly
+        if (rawSummary.trim().startsWith('{') && rawSummary.includes('"summary"')) {
+          try {
+            const parsed = JSON.parse(rawSummary.trim());
+            if (parsed.summary) rawSummary = String(parsed.summary);
+            if (Array.isArray(parsed.legal_aspects) && parsed.legal_aspects.length) rawAspects = parsed.legal_aspects;
+            if (Array.isArray(parsed.next_steps) && parsed.next_steps.length) rawSteps = parsed.next_steps;
+          } catch {
+            // keep fallback
+          }
+        }
+
+        const aspects: string[] = rawAspects.length
+          ? rawAspects.map((a: any) =>
               typeof a === 'string' ? a : `${a.source ?? ''} (p.${a.page ?? '?'}): ${a.excerpt ?? ''}`
             )
           : [data.gemini_note ?? t('service1.stubAspect1')];
-        const steps: string[] = Array.isArray(data.next_steps) && data.next_steps.length
-          ? data.next_steps.map((s: string) => String(s).trim().replace(/^\d+[\.)]\s*/, '')).filter(Boolean)
+        const steps: string[] = rawSteps.length
+          ? rawSteps.map((s: string) => String(s).trim().replace(/^\d+[\.)]\s*/, '')).filter(Boolean)
           : [t('service1.roadmapNote')];
         setResult({
-          summary: data.summary_en ?? data.summary ?? t('service1.stubSummary', { context: text.trim() }),
+          summary: rawSummary || t('service1.stubSummary', { context: text.trim() }),
           aspects,
           steps,
         });
