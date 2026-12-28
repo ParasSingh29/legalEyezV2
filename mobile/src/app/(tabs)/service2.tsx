@@ -32,7 +32,7 @@ export default function Service2Screen() {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [saveMsg, setSaveMsg] = useState<{ text: string; isError: boolean } | null>(null);
   const [result, setResult] = useState<VerifyResult | null>(null);
 
   async function pickDocument() {
@@ -72,9 +72,10 @@ export default function Service2Screen() {
             file: picked.file,
             filename: picked.filename,
           });
-          setSaveMsg('Saved encrypted copy of document & verdict to your vault.');
-        } catch {
-          setSaveMsg('Could not save encrypted copy (vault key may not be configured).');
+          setSaveMsg({ text: 'Saved encrypted copy of document & verdict to your vault.', isError: false });
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : 'Unknown error';
+          setSaveMsg({ text: `Could not save encrypted copy: ${detail}`, isError: true });
         }
       }
     } catch (err) {
@@ -211,7 +212,11 @@ export default function Service2Screen() {
         </Pressable>
 
         {saveMsg ? (
-          <Text className="mt-2 text-xs font-medium text-[#15803D]">{saveMsg}</Text>
+          <Text
+            className={`mt-2 text-xs font-medium ${saveMsg.isError ? 'text-[#B91C1C]' : 'text-[#15803D]'}`}
+          >
+            {saveMsg.text}
+          </Text>
         ) : null}
 
         {/* Scan Warnings & Format-Ceiling Notices (Item 7) */}

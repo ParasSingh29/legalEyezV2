@@ -500,6 +500,7 @@ def health():
         "status": "ok",
         "milestone": 1,
         "jwt_configured": bool(SETTINGS.jwt_secret and "please-change-me" not in SETTINGS.jwt_secret),
+        "vault_configured": bool(SETTINGS.vault_master_key),
         "gemini_configured": bool(SETTINGS.gemini_api_key),
         "maps_configured": bool(SETTINGS.maps_api_key),
         "emergency_numbers": SETTINGS.emergency,

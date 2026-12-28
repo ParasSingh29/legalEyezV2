@@ -54,7 +54,7 @@ export default function Service1Screen() {
   const [transcribing, setTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
-  const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [saveMsg, setSaveMsg] = useState<{ text: string; isError: boolean } | null>(null);
   const mediaRecorderRef = useRef<any>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const [addGis, setAddGis] = useState(false);
@@ -220,9 +220,10 @@ export default function Service1Screen() {
             label: `Triage · ${text.trim().slice(0, 40)}`,
             metadata: { prompt: text.trim(), ...nextRes },
           });
-          setSaveMsg('Saved encrypted copy to your vault.');
-        } catch {
-          setSaveMsg('Could not save encrypted copy (vault key may not be configured).');
+          setSaveMsg({ text: 'Saved encrypted copy to your vault.', isError: false });
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : 'Unknown error';
+          setSaveMsg({ text: `Could not save encrypted copy: ${detail}`, isError: true });
         }
       }
     } catch {
@@ -434,7 +435,11 @@ export default function Service1Screen() {
                     ) : null}
                   </View>
                   {saveMsg ? (
-                    <Text className="mb-3 text-xs font-medium text-[#15803D]">{saveMsg}</Text>
+                    <Text
+                      className={`mb-3 text-xs font-medium ${saveMsg.isError ? 'text-[#B91C1C]' : 'text-[#15803D]'}`}
+                    >
+                      {saveMsg.text}
+                    </Text>
                   ) : null}
 
                   <SectionCard title={t('service1.summary')}>
