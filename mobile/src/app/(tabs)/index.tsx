@@ -1,9 +1,14 @@
 import { Link } from 'expo-router';
-import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useT } from '@/hooks/use-i18n-text';
 
-import { EMERGENCY_NUMBERS } from '@/lib/api';
+import {
+  EMERGENCY_NUMBERS,
+  PROJECT_SUPPORT_EMAIL,
+  PROJECT_SUPPORT_PHONE,
+  PROJECT_SUPPORT_PHONE_DISPLAY,
+} from '@/lib/api';
 import { PageHeader } from '@/components/page-header';
 import { WebFrame } from '@/components/web-frame';
 
@@ -157,9 +162,20 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        <Text className="mt-6 px-2 text-center text-[11px] leading-5 text-inkSoft">
-          {t('home.disclaimer')}
-        </Text>
+        {/* Clickable contact & legal footer */}
+        <View className="mt-6 items-center gap-2 border-t border-border pt-4">
+          <View className="flex-row flex-wrap items-center justify-center gap-3">
+            <Pressable onPress={() => void Linking.openURL(`tel:${PROJECT_SUPPORT_PHONE}`).catch(() => {})}>
+              <Text className="text-[11px] font-semibold text-teal">{PROJECT_SUPPORT_PHONE_DISPLAY}</Text>
+            </Pressable>
+            <Pressable onPress={() => void Linking.openURL(`mailto:${PROJECT_SUPPORT_EMAIL}`).catch(() => {})}>
+              <Text className="text-[11px] font-semibold text-teal">{PROJECT_SUPPORT_EMAIL}</Text>
+            </Pressable>
+          </View>
+          <Text className="px-2 text-center text-[11px] leading-5 text-inkSoft">
+            © {new Date().getFullYear()} LegalEYEZ · {t('home.disclaimer')}
+          </Text>
+        </View>
       </ScrollView>
     </WebFrame>
   );

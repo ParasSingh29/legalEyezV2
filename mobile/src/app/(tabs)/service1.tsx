@@ -4,7 +4,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { getDocumentAsync } from 'expo-document-picker';
 
-import { API_BASE } from '@/lib/api';
+import { API_BASE, api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { useConsent } from '@/lib/consent';
+import { redactPiiClient } from '@/lib/pii';
 import { MapStubBody } from '@/components/map-stub';
 import { WebFrame } from '@/components/web-frame';
 import { PageHeader } from '@/components/page-header';
@@ -40,6 +43,8 @@ const LANGUAGES = [
 export default function Service1Screen() {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+  const { token, signedIn } = useAuth();
+  const { consent, updateConsent } = useConsent();
 
   const [text, setText] = useState('');
   const [language, setLanguage] = useState('auto');
@@ -48,21 +53,36 @@ export default function Service1Screen() {
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const mediaRecorderRef = useRef<any>(null);
   const audioChunksRef = useRef<Blob[]>([]);
-  const [consent, setConsent] = useState(false);
   const [addGis, setAddGis] = useState(false);
-  const [result, setResult] = useState<{ summary: string; aspects: string[]; steps: string[] } | null>(null);
+  const [result, setResult] = useState<{
+    summary: string;
+    aspects: string[];
+    steps: string[];
+    groundingStatus?: string;
+    routeUsed?: string;
+    piiCount?: number;
+  } | null>(null);
   const [showMap, setShowMap] = useState(false);
   const [showModal, setShowModal] = useState(false);
 
+  const piiPreview = redactPiiClient(text);
+
   async function transcribeAudio(blob: Blob, filename: string) {
+    if (!consent.consentTranscription) {
+      setVoiceError('Voice transcription consent is OFF. Enable "Voice Transcription" below or in Privacy to send audio to Groq.');
+      return;
+    }
     setTranscribing(true);
     setVoiceError(null);
     try {
       const form = new FormData();
       form.append('file', blob, filename);
       form.append('language', language);
+      form.append('consent_transcription', 'true');
       const resp = await fetch(`${API_BASE}/api/transcribe`, {
         method: 'POST',
         body: form,
@@ -140,59 +160,73 @@ export default function Service1Screen() {
   async function onSend() {
     if (!text.trim() || busy) return;
     setBusy(true);
+    setApiError(null);
+    setSaveMsg(null);
     try {
       const resp = await fetch(`${API_BASE}/api/triage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: text.trim(), gemini_opt_in: true, language }),
+        body: JSON.stringify({
+          text: text.trim(),
+          consent_summary: consent.consentSummary,
+          gemini_opt_in: consent.consentSummary,
+          language,
+        }),
       });
-      if (resp.ok) {
-        const data = await resp.json();
-        let rawSummary: string = String(data.summary_en ?? data.summary ?? '');
-        let rawAspects: any[] = Array.isArray(data.legal_aspects) ? data.legal_aspects : [];
-        let rawSteps: any[] = Array.isArray(data.next_steps) ? data.next_steps : [];
+      if (!resp.ok) {
+        const errBody = await resp.text();
+        setApiError(`Could not generate action plan (HTTP ${resp.status}). ${errBody.slice(0, 120)}`);
+        return;
+      }
+      const data = await resp.json();
+      let rawSummary: string = String(data.summary_en ?? data.summary ?? '');
+      let rawAspects: any[] = Array.isArray(data.legal_aspects) ? data.legal_aspects : [];
+      let rawSteps: any[] = Array.isArray(data.next_steps) ? data.next_steps : [];
 
-        // Safety net: if backend ever returned JSON inside summary string, unwrap it cleanly
-        if (rawSummary.trim().startsWith('{') && rawSummary.includes('"summary"')) {
-          try {
-            const parsed = JSON.parse(rawSummary.trim());
-            if (parsed.summary) rawSummary = String(parsed.summary);
-            if (Array.isArray(parsed.legal_aspects) && parsed.legal_aspects.length) rawAspects = parsed.legal_aspects;
-            if (Array.isArray(parsed.next_steps) && parsed.next_steps.length) rawSteps = parsed.next_steps;
-          } catch {
-            // keep fallback
-          }
+      if (rawSummary.trim().startsWith('{') && rawSummary.includes('"summary"')) {
+        try {
+          const parsed = JSON.parse(rawSummary.trim());
+          if (parsed.summary) rawSummary = String(parsed.summary);
+          if (Array.isArray(parsed.legal_aspects) && parsed.legal_aspects.length) rawAspects = parsed.legal_aspects;
+          if (Array.isArray(parsed.next_steps) && parsed.next_steps.length) rawSteps = parsed.next_steps;
+        } catch {
+          // keep fallback
         }
+      }
 
-        const aspects: string[] = rawAspects.length
-          ? rawAspects.map((a: any) =>
-              typeof a === 'string' ? a : `${a.source ?? ''} (p.${a.page ?? '?'}): ${a.excerpt ?? ''}`
-            )
-          : [data.gemini_note ?? t('service1.stubAspect1')];
-        const steps: string[] = rawSteps.length
-          ? rawSteps.map((s: string) => String(s).trim().replace(/^\d+[\.)]\s*/, '')).filter(Boolean)
-          : [t('service1.roadmapNote')];
-        setResult({
-          summary: rawSummary || t('service1.stubSummary', { context: text.trim() }),
-          aspects,
-          steps,
-        });
-        setShowModal(true);
-      } else {
-        setResult({
-          summary: t('service1.stubSummary', { context: text.trim() }),
-          aspects: [t('service1.stubAspect1'), t('service1.stubAspect2')],
-          steps: [t('service1.roadmapNote')],
-        });
-        setShowModal(true);
+      const aspects: string[] = rawAspects.length
+        ? rawAspects.map((a: any) =>
+            typeof a === 'string' ? a : `${a.source ?? ''} (p.${a.page ?? '?'}): ${a.excerpt ?? ''}`
+          )
+        : [data.gemini_note ?? 'No statute citation matched.'];
+      const steps: string[] = rawSteps.length
+        ? rawSteps.map((s: string) => String(s).trim().replace(/^\d+[\.)]\s*/, '')).filter(Boolean)
+        : [t('service1.roadmapNote')];
+      const nextRes = {
+        summary: rawSummary || 'No summary returned.',
+        aspects,
+        steps,
+        groundingStatus: String(data.grounding_status ?? 'ungrounded_draft_navigation'),
+        routeUsed: String(data.telemetry?.route_used ?? 'local_fallback'),
+        piiCount: Number(data.telemetry?.pii_redaction_count ?? piiPreview.count),
+      };
+      setResult(nextRes);
+      setShowModal(true);
+
+      if (signedIn && token && consent.saveEncryptedCopy) {
+        try {
+          await api.vaultSaveJson(token, {
+            service: 'service1',
+            label: `Triage · ${text.trim().slice(0, 40)}`,
+            metadata: { prompt: text.trim(), ...nextRes },
+          });
+          setSaveMsg('Saved encrypted copy to your vault.');
+        } catch {
+          setSaveMsg('Could not save encrypted copy (vault key may not be configured).');
+        }
       }
     } catch {
-      setResult({
-        summary: t('service1.stubSummary', { context: text.trim() }),
-        aspects: [t('service1.stubAspect1'), t('service1.stubAspect2')],
-        steps: [t('service1.roadmapNote')],
-      });
-      setShowModal(true);
+      setApiError('Unable to reach the LegalEYEZ backend. Please check your connection and try again.');
     } finally {
       setBusy(false);
     }
@@ -291,6 +325,23 @@ export default function Service1Screen() {
           <View className="mt-4">
             <PrimaryButton label={t('service1.getActionPlan')} loading={busy} disabled={!text.trim()} onPress={onSend} trailing="✈" />
           </View>
+
+          {piiPreview.count > 0 ? (
+            <View className="mt-3 rounded-xl border border-[#99F6E4] bg-[#F0FDFA] p-3">
+              <Text className="text-[11px] font-bold text-[#0E7490]">
+                Redacted preview ({piiPreview.count} PII item{piiPreview.count > 1 ? 's' : ''} masked before any AI call)
+              </Text>
+              <Text className="mt-1 text-xs leading-4 text-inkSoft" numberOfLines={3}>
+                {piiPreview.redacted}
+              </Text>
+            </View>
+          ) : null}
+
+          {apiError ? (
+            <View className="mt-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3">
+              <Text className="text-xs font-medium text-[#B91C1C]">{apiError}</Text>
+            </View>
+          ) : null}
         </SectionCard>
 
         {/* PII scrubber + GIS + consent */}
@@ -311,16 +362,37 @@ export default function Service1Screen() {
             </Pressable>
           </View>
 
-          <Pressable onPress={() => setConsent((v) => !v)} className="mt-4 flex-row items-start gap-2">
+          <Pressable
+            onPress={() => void updateConsent({ consentSummary: !consent.consentSummary })}
+            className="mt-4 flex-row items-start gap-2"
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: consent.consentSummary }}
+          >
             <View
-              className={`mt-0.5 h-5 w-5 items-center justify-center rounded border ${consent ? 'bg-navy' : 'bg-card border-border'}`}
+              className={`mt-0.5 h-5 w-5 items-center justify-center rounded border ${consent.consentSummary ? 'bg-navy border-navy' : 'bg-card border-border'}`}
             >
-              {consent ? <MaterialCommunityIcons name="check" size={14} color="#FFFFFF" /> : null}
+              {consent.consentSummary ? <MaterialCommunityIcons name="check" size={14} color="#FFFFFF" /> : null}
             </View>
-            <Text className="flex-1 text-xs leading-5 text-inkSoft">{t('service1.consentLabel')}</Text>
+            <Text className="flex-1 text-xs leading-5 text-inkSoft">
+              Allow sending PII-redacted text to Groq / Gemini for an AI action plan (unchecked = local-only mode).
+            </Text>
           </Pressable>
 
-          <Text className="mt-4 text-xs leading-5 text-inkSoft/80">{t('service1.apiNote')}</Text>
+          <Pressable
+            onPress={() => void updateConsent({ consentTranscription: !consent.consentTranscription })}
+            className="mt-3 flex-row items-start gap-2"
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: consent.consentTranscription }}
+          >
+            <View
+              className={`mt-0.5 h-5 w-5 items-center justify-center rounded border ${consent.consentTranscription ? 'bg-navy border-navy' : 'bg-card border-border'}`}
+            >
+              {consent.consentTranscription ? <MaterialCommunityIcons name="check" size={14} color="#FFFFFF" /> : null}
+            </View>
+            <Text className="flex-1 text-xs leading-5 text-inkSoft">
+              Allow sending recorded/uploaded audio to Groq Whisper for speech-to-text transcription.
+            </Text>
+          </Pressable>
         </SectionCard>
 
         {/* Full-screen Action Plan Modal */}
@@ -346,6 +418,25 @@ export default function Service1Screen() {
 
               {result ? (
                 <ScrollView className="flex-1 px-5" contentContainerStyle={{ paddingTop: 16, paddingBottom: 32 + insets.bottom }}>
+                  {/* Corpus Status Badge (Item 5) */}
+                  <View className="mb-3 flex-row flex-wrap items-center gap-2">
+                    <View className="rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1">
+                      <Text className="text-[11px] font-bold text-[#B45309]">
+                        ⚠ Ungrounded / Draft Navigation
+                      </Text>
+                    </View>
+                    {result.routeUsed ? (
+                      <View className="rounded-full border border-border bg-white px-2.5 py-1">
+                        <Text className="text-[10px] font-semibold text-inkSoft">
+                          Route: {result.routeUsed}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  {saveMsg ? (
+                    <Text className="mb-3 text-xs font-medium text-[#15803D]">{saveMsg}</Text>
+                  ) : null}
+
                   <SectionCard title={t('service1.summary')}>
                     <Text className="text-sm leading-6 text-ink">{result.summary}</Text>
                   </SectionCard>

@@ -11,6 +11,7 @@ import { PrimaryButton } from '@/components/buttons';
 import { api, ApiError } from '@/lib/api';
 import type { VerifyResult } from '@/lib/api';
 import { errorMessage, useAuth } from '@/lib/auth';
+import { useConsent } from '@/lib/consent';
 
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 
@@ -24,12 +25,14 @@ type Picked = { uri: string; filename: string; mime: string; file?: Blob };
 export default function Service2Screen() {
   const { t, i18n } = useTranslation();
   const insets = useSafeAreaInsets();
-  const { token } = useAuth();
+  const { token, signedIn } = useAuth();
+  const { consent, updateConsent } = useConsent();
 
   const [picked, setPicked] = useState<Picked | null>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [result, setResult] = useState<VerifyResult | null>(null);
 
   async function pickDocument() {
@@ -44,9 +47,36 @@ export default function Service2Screen() {
     if (!picked || busy) return;
     setBusy(true);
     setError(null);
+    setSaveMsg(null);
     setResult(null);
     try {
-      setResult(await api.verify(token, { uri: picked.uri, filename: picked.filename, mime: picked.mime, file: picked.file }));
+      const res = await api.verify(token, {
+        uri: picked.uri,
+        filename: picked.filename,
+        mime: picked.mime,
+        file: picked.file,
+        consentForensic: consent.consentForensic,
+      });
+      setResult(res);
+
+      if (signedIn && token && consent.saveEncryptedCopy && picked.file) {
+        try {
+          await api.vaultSaveFile(token, {
+            label: picked.filename,
+            metadata: {
+              verdict_level: res.verdict_level,
+              verdict_subtype: res.verdict_subtype,
+              score: res.score,
+              scam_intent_score: res.scam_intent_score,
+            },
+            file: picked.file,
+            filename: picked.filename,
+          });
+          setSaveMsg('Saved encrypted copy of document & verdict to your vault.');
+        } catch {
+          setSaveMsg('Could not save encrypted copy (vault key may not be configured).');
+        }
+      }
     } catch (err) {
       setResult(null);
       setError(err instanceof ApiError ? `${t('service2.verifyFailed')}: ${err.detail}` : errorMessage(err));
@@ -78,12 +108,15 @@ export default function Service2Screen() {
     }
   }
 
+  const isIncompleteLowRisk = result?.verdict_subtype === 'incomplete_low_risk';
   const vd = result
     ? result.verdict_level === 'unsafe'
       ? '#B91C1C'
-      : result.verdict_level === 'suspicious'
-        ? '#B45309'
-        : '#15803D'
+      : isIncompleteLowRisk
+        ? '#0E7490'
+        : result.verdict_level === 'suspicious'
+          ? '#B45309'
+          : '#15803D'
     : null;
 
   return (
@@ -108,7 +141,7 @@ export default function Service2Screen() {
           </View>
           <View className="flex-1">
             <Text className="text-base font-semibold text-navy">{t('service2.uploadLabel')}</Text>
-            <Text className="mt-0.5 text-xs text-inkSoft">{t('service2.uploadSub')}</Text>
+            <Text className="mt-0.5 text-xs text-inkSoft">PNG, JPEG, PDF, EML, TXT · Processed in RAM (no retention)</Text>
           </View>
         </Pressable>
         {picked ? (
@@ -159,6 +192,44 @@ export default function Service2Screen() {
           <PrimaryButton label={t('service2.analyze')} loading={busy} disabled={!picked || busy} onPress={doVerify} trailing="→" />
         </View>
 
+        <Pressable
+          onPress={() => void updateConsent({ consentForensic: !consent.consentForensic })}
+          className="mt-3 flex-row items-start gap-2 rounded-xl border border-border bg-card p-3"
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: consent.consentForensic }}
+        >
+          <View
+            className={`mt-0.5 h-4 w-4 items-center justify-center rounded border ${
+              consent.consentForensic ? 'border-navy bg-navy' : 'border-border bg-white'
+            }`}
+          >
+            {consent.consentForensic ? <MaterialCommunityIcons name="check" size={12} color="#FFFFFF" /> : null}
+          </View>
+          <Text className="flex-1 text-[11px] leading-4 text-inkSoft">
+            Optional: send up to 3,000 chars of PII-redacted extracted text to Groq for AI forensic review.
+          </Text>
+        </Pressable>
+
+        {saveMsg ? (
+          <Text className="mt-2 text-xs font-medium text-[#15803D]">{saveMsg}</Text>
+        ) : null}
+
+        {/* Scan Warnings & Format-Ceiling Notices (Item 7) */}
+        {result?.format_ceiling_notice ? (
+          <View className="mt-3 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] p-3">
+            <Text className="text-xs font-bold text-[#0369A1]">Format Ceiling Notice</Text>
+            <Text className="mt-0.5 text-xs leading-4 text-inkSoft">{result.format_ceiling_notice}</Text>
+          </View>
+        ) : null}
+        {result?.scan_warnings?.length ? (
+          <View className="mt-3 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3">
+            <Text className="text-xs font-bold text-[#B45309]">Scan Quality Notice</Text>
+            {result.scan_warnings.map((w, idx) => (
+              <Text key={idx} className="mt-0.5 text-xs leading-4 text-inkSoft">• {w}</Text>
+            ))}
+          </View>
+        ) : null}
+
         {/* Results detail */}
         {result ? (
           <>
@@ -167,7 +238,7 @@ export default function Service2Screen() {
               <View className="flex-row items-center gap-2">
                 <View className="h-7 w-7 items-center justify-center rounded-full" style={{ backgroundColor: vd ? `${vd}18` : '#0F294218' }}>
                   <Text className="text-sm font-bold" style={{ color: vd ?? '#0F2942' }}>
-                    {result.verdict_level === 'suspicious' || result.verdict_level === 'unsafe' ? '!' : '✓'}
+                    {isIncompleteLowRisk ? '?' : result.verdict_level === 'suspicious' || result.verdict_level === 'unsafe' ? '!' : '✓'}
                   </Text>
                 </View>
                 <Text className="text-sm font-semibold text-navy">{result.verdict_en} · {result.score}/100</Text>

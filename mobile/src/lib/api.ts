@@ -60,6 +60,7 @@ export interface VerifyResult {
   label_hi: string;
   confidence: number;
   verdict_level: string;
+  verdict_subtype?: string | null;
   verdict_en: string;
   verdict_hi: string;
   score: number;
@@ -85,11 +86,29 @@ export interface VerifyResult {
   doc_explainer?: string | null;
   roadmap?: string[];
   independent_verification_reminder?: string;
+  scan_warnings?: string[];
+  format_ceiling_notice?: string | null;
+  telemetry?: {
+    route_used: string;
+    pii_redaction_count: number;
+    guardrail_rewrites: number;
+    latency_ms: number;
+    consent_forensic?: boolean;
+  };
   findings?: {
     genuine_signals: string[];
     suspicious_signals: string[];
     unclear_items: string[];
   };
+}
+
+export interface VaultItem {
+  id: number;
+  service: 'service1' | 'service2';
+  label: string;
+  content_type: string;
+  has_blob: boolean;
+  created_at: string;
 }
 
 // ---------------- requests ----------------
@@ -195,7 +214,7 @@ export const api = {
    */
   async verify(
     token: string | null,
-    opts: { uri: string; filename: string; mime?: string; file?: Blob },
+    opts: { uri: string; filename: string; mime?: string; file?: Blob; consentForensic?: boolean },
   ): Promise<VerifyResult> {
     if (Platform.OS === 'web') {
       const form = new FormData();
@@ -207,6 +226,7 @@ export const api = {
         blob = await fetched.blob();
       }
       form.append('file', blob, opts.filename);
+      form.append('consent_forensic', opts.consentForensic ? 'true' : 'false');
 
       const headers: Record<string, string> = {};
       if (token) headers.Authorization = `Bearer ${token}`;
@@ -236,6 +256,7 @@ export const api = {
       httpMethod: 'POST',
       uploadType: UploadType.MULTIPART,
       fieldName: 'file',
+      parameters: { consent_forensic: opts.consentForensic ? 'true' : 'false' },
       mimeType: opts.mime || 'application/octet-stream',
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
@@ -246,10 +267,51 @@ export const api = {
     }
     return data;
   },
+
+  vaultList(token: string) {
+    return request<{ items: VaultItem[] }>('/api/vault', token);
+  },
+
+  vaultSaveJson(token: string, input: { service: 'service1' | 'service2'; label: string; metadata: Record<string, unknown> }) {
+    return request<{ id: number; service: string; label: string }>('/api/vault', token, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  async vaultSaveFile(
+    token: string,
+    opts: { label: string; metadata: Record<string, unknown>; file: Blob; filename: string },
+  ) {
+    const form = new FormData();
+    form.append('service', 'service2');
+    form.append('label', opts.label);
+    form.append('metadata', JSON.stringify(opts.metadata));
+    form.append('file', opts.file, opts.filename);
+    const res = await fetch(`${API_BASE}/api/vault`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+    const body = await res.text();
+    const json = body ? JSON.parse(body) : null;
+    if (!res.ok) throw new ApiError(res.status, json?.detail || `HTTP ${res.status}`);
+    return json as { id: number; service: string; label: string };
+  },
+
+  vaultDelete(token: string, id: number) {
+    return request<{ deleted: boolean; id: number }>(`/api/vault/${id}`, token, {
+      method: 'DELETE',
+    });
+  },
 };
 
 export const EMERGENCY_NUMBERS = [
   { key: 'police', label: 'Police', number: '112' },
-  { key: 'women', label: "Women's Helpline", number: '1930' },
-  { key: 'child', label: 'Childline', number: '15100' },
+  { key: 'women', label: 'Cyber Fraud', number: '1930' },
+  { key: 'child', label: 'Legal Aid', number: '15100' },
 ] as const;
+
+export const PROJECT_SUPPORT_PHONE = '+917678165428';
+export const PROJECT_SUPPORT_PHONE_DISPLAY = '+91 7678165428';
+export const PROJECT_SUPPORT_EMAIL = 'parassingh29032008@gmail.com';
