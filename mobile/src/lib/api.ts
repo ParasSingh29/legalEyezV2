@@ -111,6 +111,17 @@ export interface VaultItem {
   created_at: string;
 }
 
+export interface VaultRecordDetail {
+  id: number;
+  service: 'service1' | 'service2';
+  label: string;
+  content_type: string;
+  created_at: string;
+  metadata: Record<string, any>;
+  has_blob: boolean;
+  blob_base64?: string | null;
+}
+
 // ---------------- requests ----------------
 
 export class ApiError extends Error {
@@ -270,6 +281,10 @@ export const api = {
 
   vaultList(token: string) {
     return request<{ items: VaultItem[] }>('/api/vault', token);
+  },
+
+  vaultGet(token: string, id: number) {
+    return request<VaultRecordDetail>(`/api/vault/${id}`, token);
   },
 
   vaultSaveJson(token: string, input: { service: 'service1' | 'service2'; label: string; metadata: Record<string, unknown> }) {

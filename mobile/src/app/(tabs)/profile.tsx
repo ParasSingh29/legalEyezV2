@@ -14,6 +14,7 @@ import {
   PROJECT_SUPPORT_PHONE,
   PROJECT_SUPPORT_PHONE_DISPLAY,
   type VaultItem,
+  type VaultRecordDetail,
 } from '@/lib/api';
 import { errorMessage, useAuth } from '@/lib/auth';
 import { CONSENT_VERSION, useConsent } from '@/lib/consent';
@@ -36,9 +37,11 @@ export default function ProfileScreen() {
   const [dpdpCheck, setDpdpCheck] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
 
-  // Encrypted Vault list
+  // Encrypted Vault list & viewer modal
   const [vaultItems, setVaultItems] = useState<VaultItem[]>([]);
   const [vaultBusy, setVaultBusy] = useState(false);
+  const [viewingRecord, setViewingRecord] = useState<VaultRecordDetail | null>(null);
+  const [viewBusyId, setViewBusyId] = useState<number | null>(null);
 
   const loadVault = useCallback(async () => {
     if (!token) {
@@ -103,12 +106,27 @@ export default function ProfileScreen() {
     }
   }
 
+  async function handleViewVaultItem(id: number) {
+    if (!token) return;
+    setErr(null);
+    setViewBusyId(id);
+    try {
+      const detail = await api.vaultGet(token, id);
+      setViewingRecord(detail);
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setViewBusyId(null);
+    }
+  }
+
   async function handleDeleteVaultItem(id: number) {
     if (!token) return;
     setErr(null);
     try {
       await api.vaultDelete(token, id);
       setVaultItems((prev) => prev.filter((item) => item.id !== id));
+      if (viewingRecord?.id === id) setViewingRecord(null);
       setMsg('Encrypted record permanently deleted.');
     } catch (e) {
       setErr(errorMessage(e));
@@ -224,12 +242,25 @@ export default function ProfileScreen() {
                             {item.service} · {item.created_at.slice(0, 10)}
                           </Text>
                         </View>
-                        <Pressable
-                          onPress={() => void handleDeleteVaultItem(item.id)}
-                          className="rounded-lg border border-unsafe/40 bg-white px-2.5 py-1"
-                        >
-                          <Text className="text-[11px] font-bold text-unsafe">Delete</Text>
-                        </Pressable>
+                        <View className="flex-row items-center gap-1.5">
+                          <Pressable
+                            onPress={() => void handleViewVaultItem(item.id)}
+                            disabled={viewBusyId === item.id}
+                            className="rounded-lg border border-teal/40 bg-white px-2.5 py-1"
+                            accessibilityRole="button"
+                          >
+                            <Text className="text-[11px] font-bold text-teal">
+                              {viewBusyId === item.id ? '…' : 'View'}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => void handleDeleteVaultItem(item.id)}
+                            className="rounded-lg border border-unsafe/40 bg-white px-2.5 py-1"
+                            accessibilityRole="button"
+                          >
+                            <Text className="text-[11px] font-bold text-unsafe">Delete</Text>
+                          </Pressable>
+                        </View>
                       </View>
                     ))}
                   </View>
@@ -292,6 +323,103 @@ export default function ProfileScreen() {
           © {new Date().getFullYear()} LegalEYEZ · Information & triage only, not legal advice.
         </Text>
       </ScrollView>
+
+      {/* Decrypted Vault Record Viewer Modal */}
+      <Modal
+        visible={viewingRecord !== null}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setViewingRecord(null)}
+      >
+        <View className="flex-1 items-center justify-center bg-black/40 p-4">
+          <View className="w-full max-w-[440px] max-h-[85%] overflow-hidden rounded-2xl border border-border bg-white p-5">
+            <View className="flex-row items-center justify-between border-b border-border pb-3">
+              <View className="flex-1 pr-3">
+                <Text className="text-base font-semibold text-navy" numberOfLines={1} style={serif}>
+                  {viewingRecord?.label ?? 'Saved Record'}
+                </Text>
+                <Text className="mt-0.5 text-[11px] text-inkSoft">
+                  {viewingRecord?.service === 'service1' ? 'Service 1 · Emergency Triage' : 'Service 2 · Document Verification'}
+                  {viewingRecord?.created_at ? ` · ${viewingRecord.created_at.slice(0, 19).replace('T', ' ')}` : ''}
+                </Text>
+              </View>
+              <Pressable onPress={() => setViewingRecord(null)} accessibilityRole="button">
+                <Text className="text-base font-bold text-navy">✕</Text>
+              </Pressable>
+            </View>
+
+            {viewingRecord ? (
+              <ScrollView className="mt-3" contentContainerStyle={{ paddingBottom: 12 }}>
+                {viewingRecord.service === 'service1' ? (
+                  <View className="gap-3">
+                    {viewingRecord.metadata?.prompt ? (
+                      <View className="rounded-xl border border-border bg-canvas p-3">
+                        <Text className="text-[11px] font-bold uppercase tracking-wider text-inkSoft">Your Query</Text>
+                        <Text className="mt-1 text-xs leading-5 text-ink">{String(viewingRecord.metadata.prompt)}</Text>
+                      </View>
+                    ) : null}
+
+                    {viewingRecord.metadata?.summary ? (
+                      <View className="rounded-xl border border-border bg-canvas p-3">
+                        <Text className="text-[11px] font-bold uppercase tracking-wider text-inkSoft">Summary</Text>
+                        <Text className="mt-1 text-xs leading-5 text-ink">{String(viewingRecord.metadata.summary)}</Text>
+                      </View>
+                    ) : null}
+
+                    {Array.isArray(viewingRecord.metadata?.aspects) && viewingRecord.metadata.aspects.length > 0 ? (
+                      <View className="rounded-xl border border-border bg-canvas p-3">
+                        <Text className="text-[11px] font-bold uppercase tracking-wider text-inkSoft">Legal Aspects</Text>
+                        <View className="mt-1 gap-1">
+                          {viewingRecord.metadata.aspects.map((a: unknown, idx: number) => (
+                            <Text key={idx} className="text-xs leading-5 text-inkSoft">• {String(a)}</Text>
+                          ))}
+                        </View>
+                      </View>
+                    ) : null}
+
+                    {Array.isArray(viewingRecord.metadata?.steps) && viewingRecord.metadata.steps.length > 0 ? (
+                      <View className="rounded-xl border border-border bg-canvas p-3">
+                        <Text className="text-[11px] font-bold uppercase tracking-wider text-inkSoft">Action Steps</Text>
+                        <View className="mt-1 gap-1">
+                          {viewingRecord.metadata.steps.map((s: unknown, idx: number) => (
+                            <Text key={idx} className="text-xs leading-5 text-ink">{idx + 1}. {String(s)}</Text>
+                          ))}
+                        </View>
+                      </View>
+                    ) : null}
+                  </View>
+                ) : (
+                  <View className="gap-3">
+                    <View className="rounded-xl border border-border bg-canvas p-3">
+                      <Text className="text-[11px] font-bold uppercase tracking-wider text-inkSoft">Saved Verdict</Text>
+                      <Text className="mt-1 text-sm font-bold text-navy">
+                        {String(viewingRecord.metadata?.verdict_subtype ?? viewingRecord.metadata?.verdict_level ?? '—')}
+                      </Text>
+                      <Text className="mt-1 text-xs text-inkSoft">
+                        Authenticity Score: {viewingRecord.metadata?.score ?? '—'}/100 · Scam Intent: {viewingRecord.metadata?.scam_intent_score ?? '—'}%
+                      </Text>
+                    </View>
+                    {viewingRecord.has_blob ? (
+                      <View className="rounded-xl border border-[#99F6E4] bg-[#F0FDFA] p-3">
+                        <Text className="text-xs font-medium text-[#0E7490]">
+                          Encrypted original file blob is stored with this record ({viewingRecord.content_type}).
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                )}
+
+                <Pressable
+                  onPress={() => setViewingRecord(null)}
+                  className="mt-4 h-[44px] items-center justify-center rounded-xl bg-navy"
+                >
+                  <Text className="text-xs font-semibold text-white">Close</Text>
+                </Pressable>
+              </ScrollView>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
 
       {/* Optional Login / Register Modal */}
       <Modal visible={authModal !== null} animationType="slide" transparent onRequestClose={() => setAuthModal(null)}>
