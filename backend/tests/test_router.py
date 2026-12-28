@@ -75,3 +75,29 @@ def test_cval_cfor_and_m4_fields():
     assert res["scam_intent_score"] == 0.0
     assert isinstance(res["roadmap"], list) and len(res["roadmap"]) >= 2
     assert "independent_verification_reminder" in res
+
+
+def test_incomplete_low_risk_distinct_from_high_scam():
+    unsigned_clean = verify(
+        {
+            "filename": "notice.pdf",
+            "mime_type": "application/pdf",
+            "file_bytes": b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF",
+            "text": "Government of India Ministry of Finance Public Notice F. No. 1/2026",
+        }
+    )
+    assert unsigned_clean["scam_intent_score"] < 25.0
+    assert unsigned_clean["verdict_level"] == "suspicious"
+    assert unsigned_clean["verdict_subtype"] == "incomplete_low_risk"
+    assert unsigned_clean["verdict_en"] == "Incomplete · Low risk"
+
+    scam_doc = verify(
+        {
+            "filename": "alert.txt",
+            "mime_type": "text/plain",
+            "file_bytes": b"Urgent warning! Pay via UPI immediately or CBI arrest warrant will be issued. Share OTP now.",
+            "text": "Urgent warning! Pay via UPI immediately or CBI arrest warrant will be issued. Share OTP now.",
+        }
+    )
+    assert scam_doc["scam_intent_score"] >= 70.0
+    assert scam_doc["verdict_level"] == "unsafe"
