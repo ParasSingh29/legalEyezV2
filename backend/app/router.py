@@ -292,7 +292,11 @@ def compute_cval_cfor(
     return round(cval, 2), round(cfor, 2), scam_intent
 
 
-def build_explainer_and_roadmap(doc_type: str, verdict_level: str) -> dict[str, Any]:
+def build_explainer_and_roadmap(
+    doc_type: str,
+    verdict_level: str,
+    verdict_subtype: str | None = None,
+) -> dict[str, Any]:
     """Return What This Document Is (when legitimate), future roadmap, and reminder."""
     explainer = (
         _DOC_EXPLAINERS.get(doc_type, "This document matches a recognized legal or official format.")
@@ -305,6 +309,12 @@ def build_explainer_and_roadmap(doc_type: str, verdict_level: str) -> dict[str, 
             "Do not click links, scan payment QRs, or share OTPs/bank details.",
             "Report suspected cyber fraud or impersonation to 1930 or cybercrime.gov.in.",
             "If threatened with arrest or coercion, call 112 immediately.",
+        ]
+    elif verdict_subtype == "incomplete_low_risk":
+        roadmap = [
+            "No scam or coercion language was found, but this file lacks a verifiable digital signature or QR code.",
+            "Download the signed original directly from the issuing authority's .gov.in portal if available.",
+            "If you need to act on this document, confirm its reference number independently or call NALSA Legal Aid (15100).",
         ]
     elif verdict_level == "suspicious":
         roadmap = [
@@ -585,11 +595,33 @@ def extract_image_text(file_bytes: bytes) -> str:
         return ""
 
 
-def run_ai_forensic_review(text: str) -> dict[str, Any]:
-    """Run Groq AI forensic review on extracted PDF/OCR text to catch subtle forgeries/contradictions."""
+def run_ai_forensic_review(text: str, *, consent_forensic: bool = False) -> dict[str, Any]:
+    """Run Groq AI forensic review on extracted PDF/OCR text when explicitly consented.
+
+    Redacts PII before sending up to 3,000 characters. Never logs raw PII.
+    """
+    from app.privacy import redact_pii
+
+    if not consent_forensic:
+        return {
+            "used": False,
+            "red_flags": [],
+            "risk_score": 0.0,
+            "route_used": "local_fallback",
+            "pii_redaction_count": 0,
+        }
+
     cleaned = (text or "").strip()
     if len(cleaned) < 30:
-        return {"used": False, "red_flags": [], "risk_score": 0.0}
+        return {
+            "used": False,
+            "red_flags": [],
+            "risk_score": 0.0,
+            "route_used": "local_fallback",
+            "pii_redaction_count": 0,
+        }
+
+    redacted_text, pii_count = redact_pii(cleaned)
 
     try:
         import json as _json
@@ -600,9 +632,15 @@ def run_ai_forensic_review(text: str) -> dict[str, Any]:
         load_dotenv()
         groq_key = os.environ.get("GROQ_API_KEY", "").strip()
         if not groq_key:
-            return {"used": False, "red_flags": [], "risk_score": 0.0}
+            return {
+                "used": False,
+                "red_flags": [],
+                "risk_score": 0.0,
+                "route_used": "local_fallback",
+                "pii_redaction_count": pii_count,
+            }
 
-        snippet = cleaned[:3000]
+        snippet = redacted_text[:3000]
         body = _json.dumps({
             "model": "openai/gpt-oss-20b",
             "messages": [
@@ -641,8 +679,13 @@ def run_ai_forensic_review(text: str) -> dict[str, Any]:
             data = _json.loads(resp.read().decode("utf-8"))
             content = (data["choices"][0]["message"]["content"] or "").strip()
             if not content:
-                print("[AI Forensic] empty content, finish_reason=", data["choices"][0].get("finish_reason"))
-                return {"used": False, "red_flags": [], "risk_score": 0.0}
+                return {
+                    "used": False,
+                    "red_flags": [],
+                    "risk_score": 0.0,
+                    "route_used": "local_fallback",
+                    "pii_redaction_count": pii_count,
+                }
             m = re.search(r"\{.*\}", content, re.DOTALL)
             raw_json = m.group(0) if m else content
             parsed = _json.loads(raw_json)
@@ -651,7 +694,19 @@ def run_ai_forensic_review(text: str) -> dict[str, Any]:
             ]
             risk_score = float(parsed.get("risk_score") or 0.0)
             risk_score = max(0.0, min(100.0, risk_score))
-            return {"used": True, "red_flags": red_flags[:5], "risk_score": round(risk_score, 1)}
+            return {
+                "used": True,
+                "red_flags": red_flags[:5],
+                "risk_score": round(risk_score, 1),
+                "route_used": "groq",
+                "pii_redaction_count": pii_count,
+            }
     except Exception as exc:
-        print("[AI Forensic error]", type(exc).__name__, exc)
-        return {"used": False, "red_flags": [], "risk_score": 0.0}
+        print("[AI Forensic error]", type(exc).__name__)
+        return {
+            "used": False,
+            "red_flags": [],
+            "risk_score": 0.0,
+            "route_used": "local_fallback",
+            "pii_redaction_count": pii_count,
+        }

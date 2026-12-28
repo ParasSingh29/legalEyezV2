@@ -186,20 +186,24 @@ def compute_tier_c(cauth: float, clayout: float, cval: float, cfor: float) -> di
     }
 
 
-def verify(payload: dict[str, Any], plugins: Any = None) -> dict[str, Any]:
+def verify(
+    payload: dict[str, Any],
+    plugins: Any = None,
+    *,
+    consent_forensic: bool = False,
+) -> dict[str, Any]:
     """Verify an uploaded document and return the full /api/verify contract.
 
     Top-level keys: doc_type, verdict_level, verdict_en, verdict_hi, score,
-    score_breakdown, tier_results, missing_checks, tampered_hard_block, reason.
-
-    Tier model:
-    - Tier A: digital-signature (PDF) — no signature -> missing_check, caps score.
-    - Tier B: QR/OCR + deterministic pre-checks (email headers for .eml).
-    - Tier C: probabilistic trust scoring via compute_tier_c().
-    A hard tamper (corrupt/invalid structure) forces the Unsafe verdict.
+    score_breakdown, tier_results, missing_checks, tampered_hard_block, reason,
+    scan_warnings, format_ceiling_notice, telemetry.
     """
+    import time as _time
+
+    _t0 = _time.perf_counter()
     filename = str(payload.get("filename") or "unknown")
     mime_type = str(payload.get("mime_type") or "")
+    consent_flag = bool(consent_forensic or payload.get("consent_forensic", False))
 
     # Bytes arrive as "file_bytes" (main.py /api/verify), with content/bytes
     # kept as fallbacks for direct callers.
@@ -303,7 +307,7 @@ def verify(payload: dict[str, Any], plugins: Any = None) -> dict[str, Any]:
         tier_b=tier_b_qr,
         pre_checks=pre_checks,
     )
-    ai_review = run_ai_forensic_review(doc_text)
+    ai_review = run_ai_forensic_review(doc_text, consent_forensic=consent_flag)
     if ai_review["used"]:
         # Do not let LLM heuristics override a cryptographically intact PDF signature
         effective_ai_risk = (
@@ -333,16 +337,23 @@ def verify(payload: dict[str, Any], plugins: Any = None) -> dict[str, Any]:
         score = base_score
         cap_note = None
 
-    if tampered_hard_block:
+    verdict_subtype: str | None = None
+    if tampered_hard_block or scam_intent_score >= 70.0:
         verdict_level = "unsafe"
-    elif score >= verified_min:
+        verdict_subtype = "hard_block" if tampered_hard_block else "high_scam_intent"
+    elif score >= verified_min and scam_intent_score < 25.0:
         verdict_level = "verified"
-    elif score >= suspicious_cap + 1:
+    elif score >= suspicious_cap + 1 and scam_intent_score < 25.0:
         verdict_level = "likely_genuine"
     elif score >= 1:
         verdict_level = "suspicious"
+        if score >= 40.0 and scam_intent_score < 25.0:
+            verdict_subtype = "incomplete_low_risk"
+        else:
+            verdict_subtype = "risk_detected"
     else:
         verdict_level = "unsafe"
+        verdict_subtype = "low_score"
 
     labels = {
         "verified": ("Verified", "सत्यापित"),
@@ -350,10 +361,18 @@ def verify(payload: dict[str, Any], plugins: Any = None) -> dict[str, Any]:
         "suspicious": ("Suspicious", "शक के घेरे में"),
         "unsafe": ("Unsafe", "असुरक्षित"),
     }
-    verdict_en, verdict_hi = labels[verdict_level]
+    if verdict_subtype == "incomplete_low_risk":
+        verdict_en, verdict_hi = ("Incomplete · Low risk", "अपूर्ण · कम जोखिम")
+    else:
+        verdict_en, verdict_hi = labels[verdict_level]
 
     if tampered_hard_block:
         reason = "Document failed the hard tamper check (invalid/corrupt structure) — unsafe"
+    elif verdict_subtype == "high_scam_intent":
+        reason = f"High scam intent detected ({round(scam_intent_score)}%) — unsafe despite document score"
+    elif verdict_subtype == "incomplete_low_risk":
+        missing_str = ", ".join(missing_checks) if missing_checks else "cryptographic proof"
+        reason = f"No major scam indicators detected, but evidence is incomplete — missing: {missing_str}"
     elif cap_note:
         reason = "Evidence capped at Suspicious — missing checks: " + ", ".join(missing_checks)
     else:
@@ -375,7 +394,7 @@ def verify(payload: dict[str, Any], plugins: Any = None) -> dict[str, Any]:
         "C": {"passed": base_score >= verified_min, "score": base_score},
     }
 
-    m4 = build_explainer_and_roadmap(doc_type, verdict_level)
+    m4 = build_explainer_and_roadmap(doc_type, verdict_level, verdict_subtype)
     findings = build_findings_breakdown(
         file_bytes=content_bytes,
         text=doc_text,
@@ -392,26 +411,60 @@ def verify(payload: dict[str, Any], plugins: Any = None) -> dict[str, Any]:
         for flag in ai_review["red_flags"]:
             findings["suspicious_signals"].append(f"[AI Forensic] {flag}")
 
+    # Scan clarity / deskew warnings & format-ceiling notice (Item 7)
+    scan_warnings: list[str] = []
+    if is_image:
+        scan_warnings.append("Images are not deskewed or histogram-equalized; blurry, angled, or cropped photos reduce OCR accuracy.")
+        if not doc_text.strip():
+            scan_warnings.append("No readable text extracted from this image. Try a clearer, well-lit photo or upload the original PDF.")
+    if is_pdf and not signature_present:
+        format_ceiling_notice = (
+            "Unsigned PDFs cannot be cryptographically verified — authenticity is capped at 60/100 (Incomplete · Low risk) "
+            "even when no scam indicators are found."
+        )
+    elif is_image:
+        format_ceiling_notice = (
+            "Photos and image scans carry no verifiable digital signature — they cannot be cryptographically verified "
+            "or rated above Incomplete · Low risk without an original signed PDF."
+        )
+    else:
+        format_ceiling_notice = None
+
+    from app.privacy import guard_list
+    guarded_roadmap, gr_count = guard_list(m4["roadmap"])
+    latency_ms = round((_time.perf_counter() - _t0) * 1000, 1)
+    telemetry = {
+        "route_used": ai_review.get("route_used", "local_fallback"),
+        "pii_redaction_count": int(ai_review.get("pii_redaction_count", 0)),
+        "guardrail_rewrites": gr_count,
+        "latency_ms": latency_ms,
+        "consent_forensic": consent_flag,
+    }
+
     return {
         "doc_type": doc_type,
         "label_en": cls.get("label_en", "Unknown document"),
         "label_hi": cls.get("label_hi", "अज्ञात दस्तावेज़"),
         "confidence": cls.get("confidence", 0.0),
         "verdict_level": verdict_level,
+        "verdict_subtype": verdict_subtype,
         "verdict_en": verdict_en,
         "verdict_hi": verdict_hi,
         "score": score,
         "authenticity_score": score,
         "scam_intent_score": scam_intent_score,
         "findings": findings,
+        "scan_warnings": scan_warnings,
+        "format_ceiling_notice": format_ceiling_notice,
         "doc_explainer": m4["doc_explainer"],
-        "roadmap": m4["roadmap"],
+        "roadmap": guarded_roadmap,
         "independent_verification_reminder": m4["independent_verification_reminder"],
         "score_breakdown": score_breakdown,
         "tier_results": tier_results,
         "missing_checks": missing_checks,
         "tampered_hard_block": tampered_hard_block,
         "reason": reason,
+        "telemetry": telemetry,
     }
 
 
@@ -541,19 +594,59 @@ def triage(
 ) -> dict[str, Any]:
     """Emergency Legal Triage (Service 1). Deterministic, local-first.
 
-    - Local mode (default): built-in topic matching + statute names from the
-      staged law corpus. Citations only from the corpus — never general knowledge.
-    - Gemini mode (opt-in ON + configured): 2-3 sentence summary via REST API;
-      any failure degrades to local mode with a note (privacy rule: local-only
-      must always work without external calls).
-    Information and triage only — never legal advice.
+    - Runs pre-RAG scope gate before any LLM call.
+    - Redacts PII before sending text to Groq / Gemini.
+    - Anchors key slots (dispute_type, amount, currency, counterparty, language).
+    - Rewrites helpline-as-law, ignore-notice phrasing, placeholder URLs, and dummy phones.
+    - Marks grounding_status='ungrounded_draft_navigation' until dense RAG is connected.
     """
-    cleaned = " ".join(str(text or "").split())
-
+    import time as _time
     from .config import load_settings
+    from .privacy import apply_output_guardrails, check_scope_gate, extract_slots, guard_list, redact_pii
+
+    _t0 = _time.perf_counter()
+    cleaned = " ".join(str(text or "").split())
 
     settings = load_settings()
     emergency = settings.emergency or {}
+
+    # Pre-RAG scope gate (Item 5)
+    scope = check_scope_gate(cleaned)
+    if not scope["allowed"]:
+        return {
+            "disclaimer_en": "Information and triage only — not legal advice.",
+            "disclaimer_hi": "केवल जानकारी और पहचान — कानूनी सलाह नहीं।",
+            "grounding_status": "ungrounded_draft_navigation",
+            "scope_blocked": True,
+            "scope_category": scope["category"],
+            "summary_en": scope["message"],
+            "legal_aspects": ["No statute citation — request was filtered by the scope gate."],
+            "next_steps": [
+                "If this is an emergency, call 112 (Police/Emergency), 1930 (Cyber Fraud), or 15100 (NALSA Legal Aid).",
+                "Describe the specific Indian legal issue (e.g., unpaid wages, eviction threat, fraud notice, police encounter).",
+            ],
+            "slots": extract_slots(cleaned, language),
+            "nearest_authority": {
+                "police": {"label_en": "Police", "label_hi": "पुलिस", "number": str(emergency.get("police", "112"))},
+                "women_helpline": {"label_en": "Cyber Fraud", "label_hi": "साइबर अपराध", "number": str(emergency.get("women_helpline", "1930"))},
+                "child_line": {"label_en": "Legal Aid", "label_hi": "विधिक सहायता", "number": str(emergency.get("child_line", "15100"))},
+            },
+            "map_stub": True,
+            "gemini_opt_in": False,
+            "gemini_used": False,
+            "gemini_note": f"Scope gate blocked ({scope['category']}); no external AI call made.",
+            "citations_note": "Ungrounded / Draft Navigation — statute RAG retrieval is not yet connected.",
+            "telemetry": {
+                "route_used": "local_fallback",
+                "pii_redaction_count": 0,
+                "guardrail_rewrites": 0,
+                "latency_ms": round((_time.perf_counter() - _t0) * 1000, 1),
+            },
+        }
+
+    # Redact PII before any external AI call (Item 3)
+    redacted_text, pii_count = redact_pii(cleaned)
+    slots = extract_slots(cleaned, language)
 
     low = cleaned.lower()
     matched = [t for t in _TRIAGE_TOPICS if any(kw in low for kw in t["keywords"])]
@@ -562,12 +655,18 @@ def triage(
     ai_next_steps: list[str] | None = None
     ai_legal_aspects: list[str] | None = None
     gemini_used = False
-    gemini_note = "Gemini opt-in OFF — local mode (no external call made)."
+    route_used = "local_fallback"
+    gemini_note = "AI consent OFF — local mode (no external call made)."
     if gemini_opt_in:
         import os
         from dotenv import load_dotenv
         load_dotenv()
         groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+        slot_hint = (
+            f"Anchored context slots (do NOT drift): dispute_type={slots['dispute_type']}, "
+            f"amount={slots['amount'] or 'unspecified'}, currency={slots['currency'] or 'unspecified'}, "
+            f"counterparty={slots['counterparty'] or 'unspecified'}, language={slots['language']}."
+        )
         if groq_key:
             try:
                 import json as _json
@@ -607,10 +706,14 @@ def triage(
                             "content": (
                                 "You are LegalEYEZ, an Indian emergency legal triage assistant. "
                                 "Provide information and triage only (never legal advice). "
+                                "NEVER present helpline numbers (112, 1930, 181, 15100) as laws or sections. "
+                                "NEVER invent URLs or placeholder domains like bankname.com or dummy phone numbers. "
+                                "NEVER tell a user to simply 'ignore' an official notice; advise independent verification. "
+                                f"{slot_hint} "
                                 "Use only real, accurate Indian laws and official bodies "
                                 "(e.g., BNS 2023 instead of IPC, Motor Vehicles Act 1988 & Rule 139 CMVR for DigiLocker/mParivahan validity, "
                                 "POSH Act 2013 with ICC/LCC/shebox.wcd.gov.in, Code on Wages 2019, "
-                                "Model Tenancy Act 2021, 112, 1930, 181, 15100 — never invent section numbers or acronyms). "
+                                "Model Tenancy Act 2021 — never invent section numbers or acronyms). "
                                 f"{lang_rule} "
                                 "Reply ONLY with valid JSON: "
                                 '{"summary": "2-3 clear sentences directly addressing the user\'s exact situation and rights", '
@@ -618,12 +721,12 @@ def triage(
                                 '"next_steps": ["Step 1: RIGHT NOW / ON THE SPOT — immediate calm, safe action to take right this moment", '
                                 '"Step 2: Evidence to capture right now (names, badge, photo/video, receipts, screenshots)", '
                                 '"Step 3: Immediate complaint / escalation channel (portal, senior officer, helpline)", '
-                                '"Step 4: Formal follow-up & free legal aid (15100 / DLSA / court)"]} '
+                                '"Step 4: Formal follow-up & free legal aid (call 15100 / DLSA / court)"]} '
                                 "Do NOT include '1.' or '2.' prefixes inside next_steps strings. "
                                 "ALWAYS start next_steps[0] with what the user should do RIGHT NOW in the middle of the situation before telling them to visit any office or police station."
                             ),
                         },
-                        {"role": "user", "content": cleaned},
+                        {"role": "user", "content": redacted_text},
                     ],
                     "temperature": 0.2,
                     "max_tokens": 1600,
@@ -657,13 +760,13 @@ def triage(
                             else:
                                 summary_en = content
                         except Exception:
-                            # Never dump raw JSON into the Summary box
                             if '"summary"' in content:
                                 sm = re.search(r'"summary"\s*:\s*"((?:[^"\\]|\\.)*)"', content)
                                 summary_en = sm.group(1) if sm else summary_en
                             else:
                                 summary_en = content
                         gemini_used = True
+                        route_used = "groq"
                         gemini_note = "Groq AI summary generated."
             except Exception as exc:
                 gemini_note = f"Groq call failed ({type(exc).__name__}); fell back to local mode."
@@ -672,8 +775,9 @@ def triage(
             api_key = settings.gemini_api_key
             if model_id and api_key:
                 try:
-                    summary_en = _triage_gemini_summary(cleaned, model_id, api_key)
+                    summary_en = _triage_gemini_summary(redacted_text, model_id, api_key)
                     gemini_used = True
+                    route_used = "gemini"
                     gemini_note = "Gemini AI summary generated."
                 except Exception as exc:
                     gemini_note = f"Gemini call failed ({type(exc).__name__}); fell back to local mode."
@@ -720,22 +824,32 @@ def triage(
             "Contact NALSA Legal Aid (15100) for free statutory guidance.",
         ]
 
+    final_steps = ai_next_steps if ai_next_steps else next_steps
+    summary_en, rw_sum = apply_output_guardrails(summary_en)
+    legal_aspects, rw_la = guard_list(legal_aspects)
+    final_steps, rw_ns = guard_list(final_steps)
+    guardrail_rewrites = rw_sum + rw_la + rw_ns
+
     return {
         "disclaimer_en": "Information and triage only — not legal advice.",
         "disclaimer_hi": "केवल जानकारी और पहचान — कानूनी सलाह नहीं।",
+        "grounding_status": "ungrounded_draft_navigation",
+        "scope_blocked": False,
+        "scope_category": "in_scope",
+        "slots": slots,
         "summary_en": summary_en,
         "legal_aspects": legal_aspects,
-        "next_steps": ai_next_steps if ai_next_steps else next_steps,
+        "next_steps": final_steps,
         "nearest_authority": {
             "police": {"label_en": "Police", "label_hi": "पुलिस", "number": str(emergency.get("police", "112"))},
             "women_helpline": {
-                "label_en": "Women's Helpline",
-                "label_hi": "महिला हेल्पलाइन",
+                "label_en": "Cyber Fraud",
+                "label_hi": "साइबर अपराध",
                 "number": str(emergency.get("women_helpline", "1930")),
             },
             "child_line": {
-                "label_en": "Childline",
-                "label_hi": "चाइल्डलाइन",
+                "label_en": "Legal Aid",
+                "label_hi": "विधिक सहायता",
                 "number": str(emergency.get("child_line", "15100")),
             },
         },
@@ -743,5 +857,11 @@ def triage(
         "gemini_opt_in": bool(gemini_opt_in),
         "gemini_used": gemini_used,
         "gemini_note": gemini_note,
-        "citations_note": "Statute references come only from the retrieved law corpus — never from general knowledge.",
+        "citations_note": "Ungrounded / Draft Navigation — statute RAG retrieval is not yet connected.",
+        "telemetry": {
+            "route_used": route_used,
+            "pii_redaction_count": pii_count,
+            "guardrail_rewrites": guardrail_rewrites,
+            "latency_ms": round((_time.perf_counter() - _t0) * 1000, 1),
+        },
     }

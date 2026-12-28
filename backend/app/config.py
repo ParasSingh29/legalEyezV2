@@ -71,6 +71,10 @@ class Settings:
         return os.getenv(env_name)
 
     @property
+    def vault_master_key(self) -> str | None:
+        return os.getenv("VAULT_MASTER_KEY")
+
+    @property
     def db_path(self) -> Path:
         return Path(os.getenv("LEGAL_EYEZ_DB", BACKEND_DIR / "app" / "database.db"))
 

@@ -15,11 +15,12 @@ from fastapi import Body, Depends, FastAPI, File, HTTPException, Request, Upload
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from . import classifier, db
+from . import classifier, db, vault
 from .config import load_settings
 
 SETTINGS = load_settings()
 DB = db.Users(SETTINGS.db_path)
+VAULT = vault.EncryptedVault(SETTINGS.db_path)
 
 
 def _require_jwt_secret() -> str:
@@ -213,8 +214,25 @@ def classify_endpoint(payload: dict, user: dict = Depends(current_user)):
 @app.post("/api/verify")
 async def verify_endpoint(
     file: UploadFile = File(...),
+    consent_forensic: str = "false",
+    request: Request = None,
 ):
-    """Upload a document (PDF, image, .eml) for Tier A/B/C verification."""
+    """Upload a document (PDF, image, .eml) for Tier A/B/C verification.
+
+    Enforces consent_forensic before running any external Groq forensic review.
+    """
+    form_consent = False
+    if request is not None:
+        try:
+            form = await request.form()
+            raw_c = form.get("consent_forensic")
+            if raw_c is not None:
+                form_consent = str(raw_c).strip().lower() in {"1", "true", "yes"}
+        except Exception:
+            pass
+    if not form_consent:
+        form_consent = str(consent_forensic).strip().lower() in {"1", "true", "yes"}
+
     content = await file.read()
     if not content:
         raise HTTPException(400, "Empty file")
@@ -249,9 +267,10 @@ async def verify_endpoint(
         "mime_type": file.content_type or "application/octet-stream",
         "file_bytes": content,
         "text": extracted_text,
+        "consent_forensic": form_consent,
     }
 
-    result = classifier.verify(payload, _PLUGINS)
+    result = classifier.verify(payload, _PLUGINS, consent_forensic=form_consent)
     return result
 
 
@@ -267,12 +286,17 @@ async def triage_endpoint(request: Request):
     if "application/json" in ctype:
         data = await request.json()
         text = str((data or {}).get("text") or "")
-        gemini_opt_in = bool((data or {}).get("gemini_opt_in", False))
+        gemini_opt_in = bool(
+            (data or {}).get("consent_summary", (data or {}).get("gemini_opt_in", False))
+        )
         language = str((data or {}).get("language") or "auto").strip() or "auto"
     else:
         form = await request.form()
         text = str(form.get("text") or "")
-        gemini_opt_in = str(form.get("gemini_opt_in") or "").lower() == "true"
+        raw_c = form.get("consent_summary")
+        if raw_c is None:
+            raw_c = form.get("gemini_opt_in")
+        gemini_opt_in = str(raw_c or "").lower() in {"1", "true", "yes"}
         language = str(form.get("language") or "auto").strip() or "auto"
 
     if not text.strip():
@@ -356,6 +380,13 @@ async def transcribe_endpoint(request: Request):
         raise HTTPException(503, "GROQ_API_KEY is not configured for voice transcription.")
 
     form = await request.form()
+    consent_tx = str(form.get("consent_transcription") or "").strip().lower() in {"1", "true", "yes"}
+    if not consent_tx:
+        raise HTTPException(
+            403,
+            "Explicit transcription consent (consent_transcription=true) is required before sending audio to Groq.",
+        )
+
     upload = form.get("file")
     if upload is None or not hasattr(upload, "read"):
         raise HTTPException(400, "No audio file provided.")
@@ -384,6 +415,76 @@ async def transcribe_endpoint(request: Request):
         raise HTTPException(502, f"Transcription failed ({exc.code}): {detail}")
     except Exception as exc:
         raise HTTPException(502, f"Transcription error: {type(exc).__name__}")
+
+
+# ------------------------------------------------------------- encrypted vault (opt-in, user_id scoped)
+@app.get("/api/vault")
+def vault_list(user: dict = Depends(current_user)):
+    return {"items": VAULT.list_records(user["id"])}
+
+
+@app.post("/api/vault", status_code=201)
+async def vault_save(request: Request, user: dict = Depends(current_user)):
+    """Save an encrypted Service 1 or Service 2 record scoped strictly to user_id."""
+    import json as _json
+
+    ctype = (request.headers.get("content-type") or "").lower()
+    blob_bytes: bytes | None = None
+    content_type = "application/json"
+
+    if "application/json" in ctype:
+        body = await request.json()
+        service = str((body or {}).get("service") or "service1")
+        label = str((body or {}).get("label") or "Saved record")
+        metadata = (body or {}).get("metadata") or {}
+    else:
+        form = await request.form()
+        service = str(form.get("service") or "service2")
+        label = str(form.get("label") or "Saved document")
+        raw_meta = str(form.get("metadata") or "{}")
+        try:
+            metadata = _json.loads(raw_meta)
+        except Exception:
+            metadata = {}
+        upload = form.get("file")
+        if upload is not None and hasattr(upload, "read"):
+            blob_bytes = await upload.read()
+            content_type = getattr(upload, "content_type", None) or "application/octet-stream"
+
+    if service not in {"service1", "service2"}:
+        raise HTTPException(400, "service must be 'service1' or 'service2'")
+
+    try:
+        record_id = VAULT.save_record(
+            user_id=user["id"],
+            service=service,
+            label=label,
+            metadata=metadata if isinstance(metadata, dict) else {},
+            blob_bytes=blob_bytes,
+            content_type=content_type,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {"id": record_id, "service": service, "label": label}
+
+
+@app.get("/api/vault/{record_id}")
+def vault_get(record_id: int, user: dict = Depends(current_user)):
+    try:
+        rec = VAULT.get_record(user["id"], record_id)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if rec is None:
+        raise HTTPException(404, "Record not found")
+    return rec
+
+
+@app.delete("/api/vault/{record_id}")
+def vault_delete(record_id: int, user: dict = Depends(current_user)):
+    deleted = VAULT.delete_record(user["id"], record_id)
+    if not deleted:
+        raise HTTPException(404, "Record not found")
+    return {"deleted": True, "id": record_id}
 
 
 # ------------------------------------------------------------- health
