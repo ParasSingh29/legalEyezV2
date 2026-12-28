@@ -129,9 +129,15 @@ def login(body: dict):
     email = db.normalize_email(str(body.get("email") or "")) or None
     phone = db.normalize_phone(str(body.get("phone") or "")) or None
     password = str(body.get("password") or "")
-    user_id = DB.verify_credentials(email, phone, password)
-    if user_id is None:
-        raise HTTPException(401, "Invalid credentials")
+    status_code, user_id = DB.verify_credentials_detailed(email, phone, password)
+    if status_code == "missing_identifier":
+        raise HTTPException(400, "Provide a valid email or phone number.")
+    if status_code == "not_found_email":
+        raise HTTPException(401, "Email is not registered. Try to create an account.")
+    if status_code == "not_found_phone":
+        raise HTTPException(401, "Phone number is not registered. Try to create an account.")
+    if status_code == "wrong_password" or user_id is None:
+        raise HTTPException(401, "Wrong password. Please try again.")
     return {"access_token": create_token(user_id), "token_type": "bearer", "user": DB.get_public(user_id)}
 
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -52,6 +52,7 @@ function ConsentRow({
 export default function RegisterScreen() {
   const { t } = useTranslation();
   const { signUp } = useAuth();
+  const router = useRouter();
   const insets = useSafeAreaInsets();
 
   const [identifier, setIdentifier] = useState('');
@@ -70,6 +71,7 @@ export default function RegisterScreen() {
         password,
         dpdp_consent: dpdpConsent,
       });
+      router.replace('/(tabs)' as any);
     } catch (err) {
       setFormError(errorMessage(err));
     } finally {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -24,6 +24,7 @@ function splitIdentifier(value: string) {
 export default function LoginScreen() {
   const { t } = useTranslation();
   const { signIn } = useAuth();
+  const router = useRouter();
   const insets = useSafeAreaInsets();
 
   const [identifier, setIdentifier] = useState('');
@@ -36,6 +37,7 @@ export default function LoginScreen() {
     setBusy(true);
     try {
       await signIn({ ...splitIdentifier(identifier), password });
+      router.replace('/(tabs)' as any);
     } catch (err) {
       setFormError(errorMessage(err));
     } finally {

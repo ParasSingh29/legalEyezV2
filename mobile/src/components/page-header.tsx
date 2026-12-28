@@ -1,16 +1,31 @@
 import { useState } from 'react';
-import { Link } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import { Modal, Platform, Pressable, Text, View } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 
+import { useAuth } from '@/lib/auth';
 import { LanguageToggle } from './language-toggle';
 
 /**
  * Top brand chrome: clickable dark-navy scales-of-justice badge + "LegalEYEZ"
- * serif wordmark (navigates Home), compact mobile quick menu, and EN/HI pill.
+ * serif wordmark (navigates Home), compact mobile quick menu (with Log Out /
+ * Sign In -> Login page), and EN/HI pill.
  */
 export function PageHeader({ withToggle }: { withToggle?: boolean }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const { signedIn, signOut } = useAuth();
+  const router = useRouter();
+
+  async function handleLogOut() {
+    setMenuOpen(false);
+    await signOut();
+    router.replace('/(auth)/login' as any);
+  }
+
+  function handleGoLogin() {
+    setMenuOpen(false);
+    router.push('/(auth)/login' as any);
+  }
 
   return (
     <View className="flex-row items-center justify-between">
@@ -63,6 +78,27 @@ export function PageHeader({ withToggle }: { withToggle?: boolean }) {
                 </Pressable>
               </Link>
             ))}
+
+            <View className="my-1.5 h-px bg-border" />
+            {signedIn ? (
+              <Pressable
+                onPress={() => void handleLogOut()}
+                className="flex-row items-center gap-2.5 rounded-xl px-3 py-2.5"
+                accessibilityRole="button"
+              >
+                <MaterialCommunityIcons name="logout" size={18} color="#B91C1C" />
+                <Text className="text-sm font-semibold text-unsafe">Log Out</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={handleGoLogin}
+                className="flex-row items-center gap-2.5 rounded-xl px-3 py-2.5"
+                accessibilityRole="button"
+              >
+                <MaterialCommunityIcons name="login" size={18} color="#0E7490" />
+                <Text className="text-sm font-semibold text-teal">Sign In / Register</Text>
+              </Pressable>
+            )}
           </View>
         </Pressable>
       </Modal>

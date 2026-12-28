@@ -84,28 +84,38 @@ class Users:
             if email:
                 dup = conn.execute("SELECT 1 FROM users WHERE lower(email) = ?", (email.lower(),)).fetchone()
                 if dup:
-                    raise ValueError("An account with this email already exists")
+                    raise ValueError("Email already registered. Try to sign in.")
             if phone:
                 dup = conn.execute("SELECT 1 FROM users WHERE phone = ?", (phone,)).fetchone()
                 if dup:
-                    raise ValueError("An account with this phone already exists")
+                    raise ValueError("Phone number already registered. Try to sign in.")
             return self._insert_user(conn, email, phone, password)
 
-    def verify_credentials(self, email: str | None, phone: str | None, password: str) -> int | None:
+    def verify_credentials_detailed(
+        self, email: str | None, phone: str | None, password: str
+    ) -> tuple[str, int | None]:
         with get_conn(self.db_path) as conn:
             row = None
             if email:
                 row = conn.execute("SELECT id FROM users WHERE lower(email) = ?", (email.lower(),)).fetchone()
+                if row is None:
+                    return ("not_found_email", None)
             elif phone:
                 row = conn.execute("SELECT id FROM users WHERE phone = ?", (phone,)).fetchone()
-            if row is None:
-                return None
+                if row is None:
+                    return ("not_found_phone", None)
+            else:
+                return ("missing_identifier", None)
             user = conn.execute("SELECT password_hash FROM users WHERE id = ?", (row["id"],)).fetchone()
             try:
                 _HASHER.verify(user["password_hash"], password)
             except argon2.exceptions.VerifyMismatchError:
-                return None
-            return int(row["id"])
+                return ("wrong_password", None)
+            return ("ok", int(row["id"]))
+
+    def verify_credentials(self, email: str | None, phone: str | None, password: str) -> int | None:
+        status, user_id = self.verify_credentials_detailed(email, phone, password)
+        return user_id if status == "ok" else None
 
     def get_public(self, user_id: int) -> dict | None:
         """Public user view — IDs masked per privacy rule."""

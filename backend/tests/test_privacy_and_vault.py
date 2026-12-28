@@ -130,3 +130,24 @@ def test_encrypted_vault_envelope_and_user_isolation(tmp_path: Path, monkeypatch
     # Owner permanent delete removes DB + blob
     assert v.delete_record(user_id=1, record_id=rec_id) is True
     assert v.get_record(user_id=1, record_id=rec_id) is None
+
+
+def test_auth_detailed_error_messages(tmp_path: Path):
+    from app.db import Users
+
+    store = Users(tmp_path / "auth_test.db")
+    uid = store.register("alice@example.com", None, "secret123")
+    assert uid >= 1
+
+    # Duplicate email on register
+    with pytest.raises(ValueError, match="Email already registered. Try to sign in."):
+        store.register("alice@example.com", None, "secret123")
+
+    # Unregistered email on login
+    assert store.verify_credentials_detailed("bob@example.com", None, "secret123") == ("not_found_email", None)
+
+    # Wrong password on login
+    assert store.verify_credentials_detailed("alice@example.com", None, "wrongpass") == ("wrong_password", None)
+
+    # Correct login
+    assert store.verify_credentials_detailed("alice@example.com", None, "secret123") == ("ok", uid)
